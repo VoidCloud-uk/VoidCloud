@@ -872,6 +872,33 @@ class Songs(Files):
         self.assertEqual(self.go("GET", f"{L}/{i}", "cat")[0], 404); self.assertEqual(self.go("DELETE", f"{L}/{i}", "cat")[0], 404); self.assertEqual(self.go("GET", L, "cat")[1], {"playlists": []})
         for bad in (J(name=""), J(name="x", paths="y"), J(name="x", paths=[1]), J(name="a\nb")): self.assertEqual(self.go("POST", L, bad)[0], 400)
         self.assertEqual(self.go("PUT", f"{L}/{i}", J(name="New", paths=[]))[0], 200); self.assertEqual(self.go("GET", L)[1]["playlists"], [{"id": i, "name": "New", "songs": 0, "covers": []}]); self.assertEqual(self.go("DELETE", f"{L}/{i}")[0], 200); self.assertEqual(self.go("GET", f"{L}/{i}")[0], 404)
+    def test_finding_covers(self):
+        """A made-up MusicBrainz: only the album that is really the same gets the picture, and each album is asked for once."""
+        import covers; from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        G, asked, busy = "0" * 35, [], [1]; who = lambda n: [{"name": n, "artist": {"name": n}}]; found = [{"id": G + "1", "title": "Best Of", "artist-credit": who("Her")}, {"id": G + "2", "title": "Home (Live)", "artist-credit": who("The H\u00ebr")}, {"id": G + "3", "title": "Home", "artist-credit": who("The H\u00ebr")}, {"id": G + "4", "title": "Home", "artist-credit": who("Somebody")}]
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                asked.append(urllib.parse.unquote_plus(self.path)); b = PIC if "/pic/" in self.path and G + "3" in self.path else json.dumps({"release-groups": found, "recordings": []}).encode() if "/ws/" in self.path else b""
+                self.send_response(503 if busy else 200 if b else 404); busy and busy.pop(); self.end_headers(); self.wfile.write(b)
+        web = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=web.serve_forever, daemon=True).start(); self.addCleanup(web.server_close); self.addCleanup(web.shutdown); u = f"http://127.0.0.1:{web.server_port}"
+        old = covers.SEARCH, covers.PICTURES, covers.PAUSE; self.addCleanup(lambda: [setattr(covers, k, v) for k, v in zip(("SEARCH", "PICTURES", "PAUSE"), old)]); covers.SEARCH, covers.PICTURES, covers.PAUSE = u + "/ws/", u + "/pic", .01; covers.PICTURES += "/"
+        for n in self.d.iterdir(): n.unlink()
+        song = lambda n, who, album, title: (self.d / n).write_bytes(b"\xff\xfb" * 90 + b"TAG" + title.ljust(30, b"\0") + who.ljust(30, b"\0") + album.ljust(30, b"\0") + b"\0" * 35)
+        song("1.mp3", b"Her", b"Home (Deluxe)", b"One"); song("2.mp3", b"Her", b"Home (Deluxe)", b"Two"); song("3.mp3", b"Nobody", b"Nothing", b"Three"); (self.d / "just a file.mp3").write_bytes(b"\xff\xfb" * 90); m = self.mod["media"]; c = m.covers
+        def settle(done):
+            for _ in range(100):
+                r = {x["name"]: x for x in self.items("fresh=1")}
+                if done(r): return r
+                time.sleep(.1)
+            self.fail(f"it did not settle: {r} {asked}")
+        settle(lambda r: r["1"].get("album")); time.sleep(.3); self.assertEqual(asked, [])  # nothing is asked in tests and the demo
+        self.assertEqual(self.go("PUT", "/media/covers", "bob", J(on=False))[0], 403); self.assertEqual(self.go("PUT", "/media/covers", "ann", J(on=1))[0], 400); self.go("PUT", "/media/covers", "ann", J(on=False)); c.live = True; settle(lambda r: True); m.files_changed(); settle(lambda r: True); time.sleep(.2); self.assertEqual(asked, [])  # switched off
+        self.assertTrue(self.go("PUT", "/media/covers", "ann", J(on=True))[1]["on"]); r = settle(lambda r: r["1"].get("pic") and r["2"].get("pic")); self.assertNotIn("pic", r["just a file"]); settle(lambda r: not c.jobs and not c.thread.is_alive()); self.assertNotIn("pic", settle(lambda r: True)["3"])
+        self.assertEqual(sum("Home" in a for a in asked), 1 + ("Home" in asked[0])); self.assertFalse([a for a in asked if "just a file" in a]); n = len(asked)
+        art = lambda n: urllib.request.urlopen(urllib.request.Request(self.url + "/media/cover?path=shared/Music/Album/" + n, headers={"Authorization": "Bearer " + self.t["bob"]})).read(); self.assertEqual((art("1.mp3"), art("3.mp3")), (PIC, b"")); self.assertEqual(self.go("GET", "/media/covers", "ann")[1], {"on": True, "found": 1, "looking": 0}); self.assertTrue(next(a for a in self.go("GET", "/media/albums")[1]["albums"] if a["artist"] == "Her")["pic"])
+        self.assertEqual(self.go("DELETE", "/media/cover?path=shared/Music/Album/1.mp3")[0], 200); r = settle(lambda r: "pic" not in r["1"] and "pic" not in r["2"]); time.sleep(.3); self.assertEqual((art("2.mp3"), len(asked)), (b"", n))  # a wrong one is not looked for again
+        (self.d / "cover.jpg").write_bytes(PIC); m.files_changed(); self.assertEqual(settle(lambda r: r["1"].get("pic"))["1"]["pic"], "1")
     def test_next_seen_and_subtitles(self):
         d = self.data / "files/Show"; d.mkdir(); [(d / n).write_bytes(b"v") for n in ("E1.mp4", "E2.mp4", "E10.mp4", "E3.avi")]; (d / "E1.en.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n"); (d / "E1.nl.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHoi\n"); N = lambda n: self.go("GET", "/media/next?path=shared/Show/" + n)[1]
         self.go("GET", "/media?kind=video&fresh=1"); r = N("E2.mp4"); self.assertEqual((r["previous"]["name"], r["next"]["name"]), ("E1", "E10")); self.assertEqual((N("E1.mp4")["previous"], N("E10.mp4")["next"], N("nope.mp4")["next"]), (None, None, None))

@@ -96,7 +96,7 @@ export const songName = x => x.title || x.name, songBy = x => x.artist || x.albu
 const covers = new Map(); addEventListener("loggedout", () => { covers.forEach(u => u && URL.revokeObjectURL(u)); covers.clear(); });
 // Puts the cover of a song into an element that shows an icon until then.
 export async function cover(box, x) {
-  const k = id(x); if (!covers.has(k)) { let u = ""; try { u = URL.createObjectURL(await raw("/media/cover" + q({ path: x.path, v: x.modified }))); } catch {} covers.set(k, u); if (covers.size > 600) { const [o, old] = covers.entries().next().value; covers.delete(o); if (old) URL.revokeObjectURL(old); } }
+  const k = id(x) + (x.pic || ""); if (!covers.has(k)) { let u = ""; try { u = URL.createObjectURL(await raw("/media/cover" + q({ path: x.path, v: x.modified + (x.pic || "") }))); } catch {} covers.set(k, u); if (covers.size > 600) { const [o, old] = covers.entries().next().value; covers.delete(o); if (old) URL.revokeObjectURL(old); } }
   const u = covers.get(k); if (u && box.song === x) { box.classList.add("pictured"); box.replaceChildren(el("img", { src: u, alt: "" })); } return u;
 }
 // Without a picture an album gets a colour of its own, the same everywhere.

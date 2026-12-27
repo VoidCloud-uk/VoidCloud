@@ -1,6 +1,7 @@
 import { drive } from "/extras.js";
 import { qr } from "/qr.js";
-import { session, api, el, head, section, act, ask, note, button, popup, copyText, ago, brief, detail } from "/ui.js";
+import { boxed } from "/sheet.js";
+import { session, api, el, head, act, ask, note, button, popup, copyText, ago, brief, detail } from "/ui.js";
 
 // Pictures instead of a list, so you see what you get.
 function choose(label, key, options, dots) {
@@ -26,7 +27,7 @@ function newKey(redraw) {
 }
 // One line of a settings list: what it is, how it stands, and what you can do.
 const row = (title, info, ...does) => el("div", { className: "setrow" }, el("div", { className: "grow" }, title, info && (typeof info === "string" ? brief(info) : info)), ...does.filter(Boolean));
-const group = (title, ...rows) => el("section", { className: "panel setlist" }, el("h2", { textContent: title }), ...rows.filter(Boolean));
+const group = boxed;
 function newPassword() {
   const field = (label, autocomplete, minLength) => { const i = el("input", { type: "password", required: true, autocomplete, minLength }); return [line(label, i), i]; };
   const [a, old] = field("Current password", "current-password", 0), [b, fresh] = field("New password", "new-password", 8), [c, again] = field("New password again", "new-password", 8), go = el("button", { className: "main", textContent: "Change password" }), form = el("form", { className: "stack" }, a, b, c, go), close = small(popup("New password", form));
@@ -45,7 +46,7 @@ async function safety(box) {
 }
 
 export default async function (view, ctx) {
-  view.append(head("My account"), el("p", { className: "dim", textContent: `${session.user}, ${session.admin ? "admin" : "member"}` }), ...(session.user ? [el("div", { className: "row" }, button("Log out", () => document.getElementById("logout").click()))] : []), group("Looks", choose("Theme", "theme", { dark: "Dark", light: "Light", device: "Automatic" }), choose("Colour", "accent", { amber: "Amber", blue: "Blue", green: "Green", pink: "Pink", violet: "Violet", teal: "Teal", red: "Red" }, true)));
+  view.append(head("My account", session.user && button("Log out", () => document.getElementById("logout").click())), el("p", { className: "dim statusline", textContent: `${session.user}, ${session.admin ? "admin" : "member"}` }), group("Looks", choose("Theme", "theme", { dark: "Dark", light: "Light", device: "Automatic" }), choose("Colour", "accent", { amber: "Amber", blue: "Blue", green: "Green", pink: "Pink", violet: "Violet", teal: "Teal", red: "Red" }, true)));
   if (session.user) { const box = el("div"); view.append(box); await safety(box); }
-  const net = el("div"), part = section("Network drive", net); part.hidden = true; view.append(part); part.hidden = !await drive(net);
+  const net = el("div"), part = boxed("Network drive", net); part.hidden = true; view.append(part); part.hidden = !await drive(net);
 }

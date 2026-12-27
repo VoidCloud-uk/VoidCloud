@@ -1,11 +1,13 @@
 """The media center: finds videos, music and photos in your own and the shared files. Nothing is converted, the CPU is too slow."""
 import bisect, hashlib, io, json, os, re, secrets, struct, threading, time
-import tags
+import covers, tags
 import store
 from core import INLINE, Cached, Error, Module, route
 
 KINDS = {"video": "mp4 m4v webm mkv mov avi wmv ts m2ts mpg mpeg flv", "music": "mp3 m4a ogg opus flac wav aac wma", "photos": "jpg jpeg png gif webp heic heif avif"}
 KIND = {"." + x: k for k, v in KINDS.items() for x in v.split()}
+
+BESIDE = ("cover.jpg", "folder.jpg", "front.jpg", "cover.png", "Cover.jpg", "Folder.jpg")
 
 
 def exif_thumb(raw):
@@ -92,6 +94,7 @@ class Media(Module):
         try: self.songs = json.loads(self.tags_file.read_text())
         except (OSError, ValueError): self.songs = {}
         self.fav_file = private / "favourites.json"; self.favs = store.load(self.fav_file, {})
+        self.covers = covers.Covers(private, not getattr(self.box, "offline", False), self.files_changed)
         self.small = private / "small"; self.small.mkdir(mode=0o700, exist_ok=True)
         for f in sorted(self.small.iterdir(), key=lambda f: -f.stat().st_mtime)[20000:]: f.unlink()
     def files(self): return self.cloud.module("files")
@@ -108,21 +111,22 @@ class Media(Module):
         with self.scanning:
             seen = self.seen; old = seen.get(key)
             if old and old[0] >= since: return old[1]  # someone else just looked
-            began, out, todo, end, whole, there, dated, undated = time.time(), [], [(root, "")], time.time() + 20, True, set(), [], []; base = root.relative_to(self.data.resolve()).as_posix() + "/"
+            began, out, todo, end, whole, there, dated, undated = time.time(), [], [(root, "")], time.time() + 20, True, set(), [], []; bare = []; base = root.relative_to(self.data.resolve()).as_posix() + "/"
             while todo:
                 if time.time() > end or len(out) >= 20000: whole = False; break
-                d, rel = todo.pop()
+                d, rel = todo.pop(); songs, beside = [], False
                 try:
                     with os.scandir(d) as it:
                         for e in it:
                             if e.name.startswith("."): continue
+                            if e.name in BESIDE: beside = True
                             if e.is_dir(follow_symlinks=False): todo.append((e.path, rel + e.name + "/")); continue
                             ext = os.path.splitext(e.name)[1].lower(); kind = KIND.get(ext)
                             if not kind or not e.is_file(follow_symlinks=False): continue
                             s = e.stat(follow_symlinks=False); stamp = int(s.st_mtime); x = {"path": f"{place}/{rel}{e.name}", "name": os.path.splitext(e.name)[0], "folder": rel.rstrip("/"), "kind": kind, "size": s.st_size, "modified": stamp, "play": ext in INLINE, "when": stamp}
                             k = base + rel + e.name; there.add(k)
                             if kind == "music":
-                                known = self.songs.get(k)
+                                known = self.songs.get(k); songs.append(x)
                                 if known and known[:2] == [stamp, s.st_size]: x.update(known[2])
                                 if not known or known[:2] != [stamp, s.st_size] or len(known) < 4: self.queue[k] = (e.path, x)  # 4: read since lengths and years are kept too
                             else:
@@ -132,6 +136,11 @@ class Media(Module):
                                 x["month"] = month(x["when"])
                             out.append((natural(x), x))
                 except OSError: pass
+                for x in songs:  # pic: there is a picture for it, though not inside the song. It is also part of its address, so a new one shows at once
+                    if x.get("art"): continue
+                    if beside: x["pic"] = "1"
+                    elif p := self.covers.picture(covers.key(x, x["name"])): x["pic"] = p[:8]
+                    else: bare.append((d, x))
             guess_dates(dated, undated)
             if whole:
                 with self.lock:
@@ -139,6 +148,7 @@ class Media(Module):
                         for k in [k for k in d if k.startswith(base) and k not in there]: del d[k]
             seen[key] = (began, (out, whole))  # into the old dictionary if files changed meanwhile, so it is not used
             if self.queue and not (self.reader and self.reader.is_alive()): self.reader = threading.Thread(target=self.read_dates, daemon=True); self.reader.start()
+            elif not self.queue and bare: self.covers.want(bare)
             return out, whole
     def read_dates(self):
         """Look inside new photos and videos for their real date. Once per file, slowly, so nobody notices."""
@@ -250,19 +260,33 @@ class Media(Module):
         for _, x in every:
             if x["kind"] == "music": out.setdefault(self.album(x), []).append(x)
         def one(key, songs):
-            who = {x.get("artist", "") for x in songs}; first = next((x for x in songs if x.get("art")), songs[0])
-            return {"id": key, "name": songs[0].get("album") or songs[0]["folder"].split("/")[-1] or "Other songs", "artist": who.pop() if len(who) == 1 else "Various artists", "songs": len(songs), "length": sum(x.get("length", 0) for x in songs), "year": max(x.get("year", 0) for x in songs), "path": first["path"], "modified": first["modified"], "art": bool(first.get("art"))}
+            who = {x.get("artist", "") for x in songs}; first = next((x for x in songs if x.get("art")), None) or next((x for x in songs if x.get("pic")), songs[0])
+            return {"id": key, "name": songs[0].get("album") or songs[0]["folder"].split("/")[-1] or "Other songs", "artist": who.pop() if len(who) == 1 else "Various artists", "songs": len(songs), "length": sum(x.get("length", 0) for x in songs), "year": max(x.get("year", 0) for x in songs), "path": first["path"], "modified": first["modified"], "art": bool(first.get("art")), "pic": first.get("pic", "")}
         return {"albums": sorted((one(k, v) for k, v in out.items()), key=lambda a: a["name"].lower())}
     @route("GET", "/media/cover", access="user")
     def cover(self, req):
-        """The picture inside a song, or cover.jpg next to it."""
+        """The picture inside a song, cover.jpg next to it, or one that was found."""
         p = self.files().at(req.user, req.get("path"))
         if not p.is_file() or KIND.get(p.suffix.lower()) != "music": raise Error(400, "not a song")
-        raw = tags.read(str(p), True).get("cover", b"")
-        for n in ("cover.jpg", "folder.jpg", "front.jpg", "cover.png", "Cover.jpg", "Folder.jpg") if not raw else ():
+        t = tags.read(str(p), True); raw = t.get("cover", b"")
+        for n in BESIDE if not raw else ():
             f = p.parent / n
             if f.is_file() and not f.is_symlink() and f.stat().st_size < 6 << 20: raw = f.read_bytes(); break
-        return Cached(raw if raw[:3] == b"\xff\xd8\xff" or raw[:4] == b"\x89PNG" else b"")
+        raw = raw or self.covers.read(covers.key(t, p.stem)); return Cached(raw) if raw[:3] == b"\xff\xd8\xff" or raw[:4] == b"\x89PNG" else b""  # none yet: ask again next time
+    @route("DELETE", "/media/cover", access="user")
+    def wrong_cover(self, req):
+        """Takes off a cover that was found, and does not use it again."""
+        p = self.files().at(req.user, req.get("path"))
+        if not p.is_file() or KIND.get(p.suffix.lower()) != "music": raise Error(400, "not a song")
+        self.covers.reject(covers.key(tags.read(str(p)), p.stem)); return {"ok": True}
+    @route("GET", "/media/covers")
+    def cover_state(self, req): c = self.covers; return {"on": c.on, "found": len({v[1] for v in list(c.found.values()) if v[1]}), "looking": len(c.jobs) + bool(c.thread and c.thread.is_alive())}
+    @route("PUT", "/media/covers")
+    def cover_switch(self, req):
+        """{"on": true} looks for covers of music that has none."""
+        on = req.json().get("on")
+        if not isinstance(on, bool): raise Error(400, "expected on")
+        self.covers.switch(on); self.files_changed(); return self.cover_state(req)
     def mine(self, req, i=None):
         if not req.user.name: raise Error(409, "create an account first")
         all_ = self.lists.setdefault(req.user.name, {})
@@ -280,7 +304,7 @@ class Media(Module):
         def covers(paths):  # up to four, each from another album
             out = {}
             for p in paths:
-                if p in by and len(out) < 4: x = by[p]; out.setdefault(self.album(x), {k: x[k] for k in ("path", "modified")})
+                if p in by and len(out) < 4: x = by[p]; out.setdefault(self.album(x), {k: x[k] for k in ("path", "modified", "pic") if k in x})
             return list(out.values())
         return {"playlists": [{"id": i, "name": l["name"], "songs": len(l["paths"]), "covers": covers(l["paths"])} for i, l in sorted(self.mine(req).items(), key=lambda x: x[1]["name"].lower())]}
     @route("POST", "/media/playlists", access="user")

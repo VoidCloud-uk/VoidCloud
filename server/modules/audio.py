@@ -18,7 +18,7 @@ class Audio(Module):
     @route("GET", "/audio/artists", access="user")
     def artists(self, req):
         out = {}
-        for x in self.songs(req): a = out.setdefault(self.artist(x).lower(), {"name": self.artist(x), "songs": 0, "albums": set(), "path": x["path"], "modified": x["modified"], "art": False}); a["songs"] += 1; a["albums"].add(x.get("album", "")); x.get("art") and not a["art"] and a.update(path=x["path"], modified=x["modified"], art=True)
+        for x in self.songs(req): a = out.setdefault(self.artist(x).lower(), {"name": self.artist(x), "songs": 0, "albums": set(), "path": x["path"], "modified": x["modified"], "art": False, "pic": ""}); a["songs"] += 1; a["albums"].add(x.get("album", "")); (x.get("art") and not a["art"] or x.get("pic") and not a["art"] and not a["pic"]) and a.update(path=x["path"], modified=x["modified"], art=bool(x.get("art")), pic=x.get("pic", ""))
         return {"artists": [{**a, "albums": len(a["albums"] - {""})} for _, a in sorted(out.items())]}
     @route("GET", "/audio/artist", access="user")
     def one(self, req): n = req.get("name").lower(); return {"items": sorted((x for x in self.songs(req) if self.artist(x).lower() == n), key=lambda x: (x.get("album", ""), x.get("track") or 999, x["name"]))}

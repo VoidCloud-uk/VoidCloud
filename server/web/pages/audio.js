@@ -1,4 +1,4 @@
-import { api, q, el, head, section, button, act, ask, empty, note, popup, session, hold } from "/ui.js";
+import { api, q, el, head, section, button, act, ask, empty, note, popup, session, hold, toggle } from "/ui.js";
 import { music, play, start, queue, press, cover, coverBox, songName, songBy, favourite, remove, save, clock } from "/player.js";
 import { icon } from "/icons.js"; import { menu, dots } from "/menu.js"; import { addMedia, dropped } from "/uploads.js";
 const TABS = { "": "Home", songs: "Songs", albums: "Albums", artists: "Artists", lists: "Playlists", favourites: "Favourites" }, INSIDE = { album: "albums", artist: "artists", list: "lists" };
@@ -11,7 +11,11 @@ export default async function (view, ctx) {
   const at = ctx.path.indexOf("/"), tab = at < 0 ? ctx.path : ctx.path.slice(0, at), name = at < 0 ? "" : ctx.path.slice(at + 1), own = session.user && !session.key;
   const body = el("div", { className: "musicbody" }), find = el("input", { type: "search", placeholder: "Search music", ariaLabel: "Search music", value: tab === "find" ? name : "" });
   const tabs = el("nav", { className: "tabs", ariaLabel: "Music" }, ...Object.entries(TABS).map(([k, t]) => { const a = el("a", { href: "#/audio" + (k && "/" + k), textContent: t }); if (k === (INSIDE[tab] || tab)) a.setAttribute("aria-current", "page"); return a; }));
-  view.append(head("Music", find, button("Add music", () => addMedia("music"), "main")), section("", tabs, body));
+  const pictures = async () => {
+    const c = await api("GET", "/media/covers"), about = c => c.looking ? "Looking for covers now. They show up by themselves" : c.found ? `${many(c.found, "cover")} found so far` : "Nothing had to be found yet", state = el("p", { className: "dim small", textContent: about(c) });
+    popup("Covers", el("div", { className: "gap" }, toggle("Find missing covers", c.on, async on => { state.textContent = about(await api("PUT", "/media/covers", JSON.stringify({ on }))); }, "Asks MusicBrainz, a free music database. It gets the names of artists, albums and songs, nothing else"), state, el("p", { className: "dim small", textContent: "Your own picture always wins: put it next to the songs as cover.jpg." }))).box.classList.add("small-popup");
+  };
+  view.append(head("Music", find, session.admin && dots("More for music", () => [{ text: "Covers", icon: "photos", run: pictures }]), button("Add music", () => addMedia("music"), "main")), section("", tabs, body));
 
   // --- pieces ---
   const near = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { near.unobserve(e.target); cover(e.target, e.target.song); } }, { rootMargin: "300px" }), art = (x, kind) => { const b = coverBox(x, kind); near.observe(b); return b; };
@@ -83,12 +87,12 @@ export default async function (view, ctx) {
   async function artists() { const r = await api("GET", "/audio/artists"); show(r, () => r.artists.length ? [bar(many(r.artists.length, "artist")), grid(r.artists.map(artistCard))] : [nothing()]); }
   async function album() {
     const list = await inAlbum(name), x = list[0]; if (!x) return show(0, () => [empty("This album is no longer on the box.")]);
-    const who = [...new Set(list.map(y => y.artist || ""))], one = who.length === 1 ? who[0] : "", by = one ? el("a", { href: to("artist", one), textContent: one }) : el("span", { textContent: who.length > 1 ? "Various artists" : "Unknown artist" }), title = x.album || x.folder.split("/").at(-1) || "Other songs", pic = list.find(y => y.art) || x;
-    show(list, () => [cap(art(pic, "shot"), title, [el("p", {}, by), facts(Math.max(...list.map(y => y.year || 0)) || "", many(list.length), playtime(all(list)))], list, dots(`Actions for ${title}`, () => [{ text: "Play next", icon: "queue", run: () => queue(list) }, own && { text: "Add to a playlist", icon: "plus", run: () => addTo(list) }, own && { text: "Add all to my favourites", icon: "star", run: async () => { await favourite(list, true); await again(); } }, { text: "Show in Files", icon: "files", href: "#/files/" + (x.path.split("/")[0] + "/" + x.folder).split("/").map(encodeURIComponent).join("/") }])), tunes(list, { numbers: true, hide: one ? "artist" : "" })]);
+    const who = [...new Set(list.map(y => y.artist || ""))], one = who.length === 1 ? who[0] : "", by = one ? el("a", { href: to("artist", one), textContent: one }) : el("span", { textContent: who.length > 1 ? "Various artists" : "Unknown artist" }), title = x.album || x.folder.split("/").at(-1) || "Other songs", pic = list.find(y => y.art) || list.find(y => y.pic) || x;
+    show(list, () => [cap(art(pic, "shot"), title, [el("p", {}, by), facts(Math.max(...list.map(y => y.year || 0)) || "", many(list.length), playtime(all(list)))], list, dots(`Actions for ${title}`, () => [{ text: "Play next", icon: "queue", run: () => queue(list) }, own && { text: "Add to a playlist", icon: "plus", run: () => addTo(list) }, own && { text: "Add all to my favourites", icon: "star", run: async () => { await favourite(list, true); await again(); } }, !!pic.pic && pic.pic !== "1" && { text: "Wrong cover, take it off", icon: "close", run: async () => { await api("DELETE", "/media/cover" + q({ path: pic.path })); await again(); } }, { text: "Show in Files", icon: "files", href: "#/files/" + (x.path.split("/")[0] + "/" + x.folder).split("/").map(encodeURIComponent).join("/") }])), tunes(list, { numbers: true, hide: one ? "artist" : "" })]);
   }
   async function artist() {
     const list = await byArtist(name), { albums } = await api("GET", "/media/albums"), theirs = new Set(list.map(albumOf)), mine = albums.filter(a => theirs.has(a.id)).sort((a, b) => b.year - a.year); if (!list.length) return show(0, () => [empty("Nothing by this artist any more.")]);
-    show([list, mine], () => [cap(art(list.find(y => y.art) || list[0], "shot round"), list[0].artist || name, [facts(many(mine.length, "album"), many(list.length), playtime(all(list)))], list), shelf("Albums", mine.map(a => albumCard(a, true))), section("Songs", tunes(list, { hide: "artist" }))]);
+    show([list, mine], () => [cap(art(list.find(y => y.art) || list.find(y => y.pic) || list[0], "shot round"), list[0].artist || name, [facts(many(mine.length, "album"), many(list.length), playtime(all(list)))], list), shelf("Albums", mine.map(a => albumCard(a, true))), section("Songs", tunes(list, { hide: "artist" }))]);
   }
   const create = async () => { const n = await ask("Name of the playlist", "Create", ""); if (n) { const { id } = await api("POST", "/media/playlists", JSON.stringify({ name: n })); location.hash = to("list", id); } };
   async function lists() {

@@ -273,6 +273,7 @@ class Linux:
 
 
 class Demo:
+    offline = True  # covers are not looked for
     asked = False
     files = None  # the demo's Shared folder
     def app_memory(self): return {n: 9_000_000 + sum(map(ord, n)) % 7 * 1_000_000 for n, p in self.procs.items() if p.poll() is None}
