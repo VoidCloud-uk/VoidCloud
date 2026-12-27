@@ -60,3 +60,7 @@ A push to `main` runs every test, also on fresh Debian and Ubuntu computers. To 
 - [How to add a feature or an app](docs/MODULES.md)
 - [What is where in the code](docs/FILES.md)
 - [Security: who can see and do what](docs/SECURITY.md)
+
+## Licence
+
+[MIT](LICENSE).
