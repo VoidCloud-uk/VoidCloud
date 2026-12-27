@@ -1,9 +1,11 @@
 {
- "version": "2.26.1",
- "sum": "58a23bfa697bf2b07713f949feb3a860d98d6dc6d91e9a087b533ff438e75097",
- "stamp": 1798408093351,
- "title": "The whole window",
+ "version": "2.27.0",
+ "sum": "6dace2b3b2975368e0ec62e6a0149668176018b9e3333b6d2cfeb451346e7964",
+ "stamp": 1798408839646,
+ "title": "A proper music player",
  "points": [
-  "People, Backup, Storage, System, My account and Help use the full width of your screen"
+  "Music is rebuilt: songs, albums, artists, playlists and favourites each have their own page, with big covers and one press to play",
+  "Songs show their length, albums their year, and the three dots do the rest: play next, add to a playlist, go to the album",
+  "Buttons, corners and links look the same on every page"
  ]
 }
