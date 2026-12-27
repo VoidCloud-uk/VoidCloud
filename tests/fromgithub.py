@@ -13,7 +13,7 @@ def until(f, seconds):
             if r := f(): return r
         except (OSError, ValueError): pass  # it starts anew
         time.sleep(2)
-out = ask("GET", "/VoidCloud-uk/VoidCloud/release/release.json", base="https://raw.githubusercontent.com")["version"]; print("published:", out, flush=True)
+out = until(lambda: ask("GET", "/VoidCloud-uk/VoidCloud/refs/tags/release/release.json", base="https://raw.githubusercontent.com")["version"], 90) or sys.exit("GitHub does not say which version is out"); print("published:", out, flush=True)
 here = lambda: ask("GET", "/system/release"); until(here, 60)
 if sys.argv[1] == "update":
     print("before:", here()["version"], flush=True); print(ask("POST", "/system/all", {})); seen = []
