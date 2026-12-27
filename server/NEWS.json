@@ -1,6 +1,13 @@
 {
  "versions": [
   {
+   "version": "2.25.2",
+   "title": "The store fits again",
+   "points": [
+    "Apps for stronger computers show their whole name, and what they need below it"
+   ]
+  },
+  {
    "version": "2.25.1",
    "title": "Updates have a tidier home",
    "points": [
