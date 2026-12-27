@@ -1,9 +1,11 @@
 {
- "version": "2.25.2",
- "sum": "746cd56e619de0041b08988c753ad35db4169ee32a4e154eafadcb2a2b4dcf3f",
- "stamp": 1798407076457,
- "title": "The store fits again",
+ "version": "2.26.0",
+ "sum": "d03cae890d2aabfb43ff9a105a9e28e4272fb9af425072f30576dc0863f7de0d",
+ "stamp": 1798407809695,
+ "title": "Tidier pages to manage the box",
  "points": [
-  "Apps for stronger computers show their whole name, and what they need below it"
+  "People, Backup, Storage and System are rebuilt as clear lists, on a computer and on a phone",
+  "Each person has one menu, and a drive shows at once whether it is healthy",
+  "The switches for automatic updates stand together"
  ]
 }
