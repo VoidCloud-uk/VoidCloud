@@ -180,12 +180,12 @@ class Media(Module):
         if req.get("fav") == "1": mine = self.favs.get(req.user.name or "", {}); hits = [p for p in hits if p[1]["path"] in mine]
         if only: hits = [p for p in hits if p[1].get("month") == only]
         if album := req.get("album"): hits = [p for p in hits if self.album(p[1]) == album]
-        hits.sort(key=(lambda p: (p[1].get("track") or 9999, p[0])) if album else (lambda p: -p[1]["when"]) if order == "new" else (lambda p: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", (p[1].get("title") or p[1]["name"]).lower())]) if order == "title" else lambda p: p[0])
+        hits.sort(key=(lambda p: (p[1].get("track") or 9999, p[0])) if album else (lambda p: (-p[1]["when"], p[1]["path"])) if order == "new" else (lambda p: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", (p[1].get("title") or p[1]["name"]).lower())]) if order == "title" else lambda p: p[0])
         return {"items": [self.at(req.user, x) for _, x in hits[skip:skip + most]], "total": len(hits), "going": self.going(req.user, every) if kind == "video" and not words and not skip and not only else [], "counts": {k: sum(x["kind"] == k for _, x in every) for k in KINDS}, "months": sorted(months.items(), reverse=True), "dating": len(self.queue), "whole": whole}
     @route("GET", "/media/recent", access="user")
     def recent(self, req):
         """For the home page: what you were watching, and the newest photos and videos."""
-        every, _ = self.everything(req); new = sorted((x for _, x in every if x["kind"] != "music"), key=lambda x: -x["when"])[:12]
+        every, _ = self.everything(req); new = sorted((x for _, x in every if x["kind"] != "music"), key=lambda x: (-x["when"], x["path"]))[:12]
         day, year = time.strftime("%m-%d"), time.strftime("%Y"); then = [x for _, x in every if x["kind"] != "music" and not x.get("guess") and x["month"][5:] == day[:2] and x["month"][:4] < year and time.strftime("%m-%d", time.localtime(x["when"])) == day]
         return {"going": self.going(req.user, every), "new": [self.at(req.user, x) for x in new], "today": [self.at(req.user, x) for x in sorted(then, key=lambda x: -x["when"])[:20]]}
     @route("POST", "/media/favourites", access="user")
