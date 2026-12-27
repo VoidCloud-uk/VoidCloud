@@ -1,13 +1,9 @@
 {
- "version": "2.25.0",
- "sum": "0e32340be284e4ddfebab18f541495df7851a3c94fa312b0161b0e3b045324db",
- "stamp": 1798404843272,
- "title": "Bigger apps, games, USB, and one button",
+ "version": "2.25.1",
+ "sum": "cdbf670775048847d292196da46cb7e94fa8c563f68b7a2d523f10268f034d35",
+ "stamp": 1798406908351,
+ "title": "Updates have a tidier home",
  "points": [
-  "Update everything: one button under System gets VoidCloud and all its apps from GitHub",
-  "The store knows how strong this computer is. Stronger ones can run Jellyfin, Gitea, VS Code, Minecraft with Paper, Terraria, Valheim and whole Linux systems",
-  "A terminal in your browser",
-  "Apps can use what you plug into USB, such as a Zigbee stick, a 3D printer or a camera. Choose it in the app's settings",
-  "The firewall stays up when Debian's own is started again"
+  "VoidCloud now gets finished versions from a tag on GitHub, no longer from a second branch"
  ]
 }
