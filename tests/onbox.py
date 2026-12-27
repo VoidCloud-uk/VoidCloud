@@ -47,7 +47,7 @@ def inside(name, method, path, body=None):
 def play(name):
     """The game itself: gets its program, makes a world, lets people in, and goes off again without losing anything."""
     s = inside(name, "GET", "/state"); s.get("state") == "agree" and inside(name, "POST", "/agree", {}); now = lambda: inside(name, "GET", "/state")
-    s = until(lambda: next((x for x in [now()] if x.get("state") in ("on", "bad")), None), GAMES[name]) or now(); says = lambda: "\n".join(inside(name, "GET", "/messages").get("lines", [])[-40:])
+    s = until(lambda: next((x for x in [now()] if x.get("state") in ("on", "bad")), None), GAMES[name]) or now(); said = lambda: inside(name, "GET", "/messages").get("lines", []); says = lambda: "\n".join([*said()[-40:], "", *[l for l in said() if "xception" in l or "rror" in l][:8]])
     if not ok(f"{name}: people can play", s.get("state") == "on", {**s, "fields": 0} if s else s, says()): return
     ok(f"{name}: its port is open at home", until(lambda: f"dport {s['port']} " in sh("nft list ruleset").stdout, 40), s.get("port"), sh("nft list table inet voidcloud").stdout[-1500:])
     r = inside(name, "POST", "/copies", {}); s = now(); name == "palworld" and print(sh("find /srv/data/voidcloud/apps/palworld/data/server | head -40").stdout); ok(f"{name}: a copy of the world", len(s.get("copies", [])) == 1 and s["copies"][0]["size"] > 1000 or name == "palworld" and "no world yet" in str(r), r, s.get("copies"), says()); ok(f"{name}: it comes back after that", until(lambda: now().get("state") == "on", GAMES[name] // 2), says())
