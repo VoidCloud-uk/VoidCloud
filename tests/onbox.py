@@ -33,17 +33,21 @@ ok("a stranger gets nothing", ask("GET", "/system", token="")[0] == 401)
 rules = sh("nft list ruleset").stdout; ok("the firewall", "table inet voidcloud" in rules and "voidcloud gate" in rules, rules)
 c, d = ask("PUT", "/files?path=mine/hello.txt", {"hello": "there"}, me); ok("a file goes in", c == 200, d); c, d = ask("GET", "/files?path=mine", token=me); ok("and is there", c == 200 and "hello.txt" in json.dumps(d), d)
 
-def app(name, words):
+def app(name, words, wait=150):
     c, d = ask("POST", f"/library/{name}/install", {"name": name}, me, timeout=400); 
     if not ok(f"{name}: installed", c == 200, d): return
     def there(): a = next(a for a in ask("GET", "/apps")[1]["apps"] if a["name"] == name); return a if a["state"] == "running" else None
     a = until(there, 120)
     if not ok(f"{name}: runs", a, sh(f"journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout): return
-    ok(f"{name}: its own page works", until(lambda: any(w in sh(f"curl -sL --max-time 5 http://127.0.0.1:{a['port'] + 10000}/").stdout.lower() for w in words)), sh(f"curl -sLi --max-time 5 http://127.0.0.1:{a['port'] + 10000}/ | head -c 1500; journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout)
+    def page():
+        """The way a person gets in: VoidCloud hands out a ticket, and the door gives a cookie for it."""
+        e = ask("POST", f"/apps/{name}/enter", {}, me)[1]
+        with tempfile.TemporaryDirectory() as t: return sh(f"curl -siL --max-time 20 -A Mozilla/5.0 -H 'Accept: text/html' -c {t}/jar -b {t}/jar 'http://127.0.0.1:{e['port']}{e['path']}'").stdout
+    ok(f"{name}: opens for someone who is logged in", until(lambda: any(w in page().lower() for w in words), wait), page()[-1500:] + sh(f"journalctl -u voidapp@{name} -n 30 --no-pager -o cat").stdout)
     r = sh(f"curl -s --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower(); ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
     x = sh(f"setpriv --reuid=65534 --regid=65534 --clear-groups curl -s --max-time 4 http://127.0.0.1:{a['port'] + 10000}/"); ok(f"{name}: no way around the door", x.returncode != 0, x.stdout[:300])
 shelf = ask("GET", "/library")[1]; ok("the store is filled from GitHub", len(shelf["apps"]) > 10 and not shelf["error"], shelf.get("error")); print("      not for this computer:", [a["id"] for a in shelf["apps"] if not a["fits"]])
-app("radio", ("radio",)); app("ntfy", ("ntfy",)); app("navidrome", ("navidrome",))
+app("radio", ("<title>radio",)); app("ntfy", ("ntfy web",)); app("navidrome", ("<title>navidrome",))
 if "--quick" not in sys.argv:
     def tool(t):
         ask("POST", "/tools/" + t); x = until(lambda: next((x for x in ask("GET", "/tools")[1]["tools"] if x["id"] == t and (x["ready"] or x.get("error"))), None), 400); ok(f"Debian gives us {t}", x and x["ready"], x)
