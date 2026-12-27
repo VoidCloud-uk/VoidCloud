@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - run: git clone -q --depth 1 https://github.com/VoidCloud-uk/apps
       - run: sh tests/run.sh > log 2>&1 || { cat log; echo "::error::$(grep -aE '^(FAIL|ERROR|[A-Za-z]*Error)' log | head -30 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
@@ -24,7 +24,7 @@ jobs:
     runs-on: ${{ matrix.computer }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - name: Start a fresh ${{ matrix.system }}
         run: |

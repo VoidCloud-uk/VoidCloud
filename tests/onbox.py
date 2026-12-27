@@ -2,7 +2,7 @@
 """Tries a VoidCloud that is really installed, on the computer it runs on: sudo python3 tests/onbox.py SERVER_FOLDER
 Only for a computer you can throw away: it makes accounts, installs apps, breaks an update on purpose and removes VoidCloud at the end."""
 import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
-SRC = pathlib.Path(sys.argv[1]).resolve(); TOKEN = pathlib.Path("/etc/voidcloud/token").read_text().strip(); began = time.time()
+SRC = pathlib.Path(sys.argv[1]).resolve(); TOKEN = pathlib.Path("/etc/voidcloud/token").read_text().strip(); began = time.time(); bad = []
 
 def ask(method, path, body=None, token=TOKEN, base="http://127.0.0.1", timeout=120):
     r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Authorization": "Bearer " + token} if token else {}, method=method)
@@ -13,7 +13,8 @@ def sh(cmd, **k): return subprocess.run(cmd, shell=True, capture_output=True, te
 def ok(name, good, more=""):
     print(f"{int(time.time() - began):4}s  {'ok   ' if good else 'FAIL '} {name}", flush=True)
     if not good:
-        log = sh("journalctl -n 40 --no-pager -o cat").stdout; print(more, "\n", log); print(f"::error::{name}: {str(more)[-700:]} | {log[-1500:]}".replace("\n", "%0A")); sys.exit(1)
+        bad.append(name); log = sh("journalctl -n 60 --no-pager -o cat | grep -viE 'reload|getty|runlevel|binfmt'").stdout; print(more, "\n", log); print(f"::error::{name}: {str(more)[-900:]} | {log[-900:]}".replace("\n", "%0A"), flush=True)
+    return good
 def until(f, seconds=180):
     end = time.time() + seconds; last = None
     while time.time() < end:
@@ -33,10 +34,11 @@ rules = sh("nft list ruleset").stdout; ok("the firewall", "table inet voidcloud"
 c, d = ask("PUT", "/files?path=mine/hello.txt", {"hello": "there"}, me); ok("a file goes in", c == 200, d); c, d = ask("GET", "/files?path=mine", token=me); ok("and is there", c == 200 and "hello.txt" in json.dumps(d), d)
 
 def app(name, words):
-    c, d = ask("POST", f"/library/{name}", {"name": name}, me, timeout=400); ok(f"{name}: installed", c == 200, d)
+    c, d = ask("POST", f"/library/{name}/install", {"name": name}, me, timeout=400); 
+    if not ok(f"{name}: installed", c == 200, d): return
     def there(): a = next(a for a in ask("GET", "/apps")[1]["apps"] if a["name"] == name); return a if a["state"] == "running" else None
-    a = until(there); ok(f"{name}: runs", a, sh(f"journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout); at = f"http://127.0.0.1:{a['port']}"
-    pid = sh(f"systemctl show voidapp@{name} -p MainPID --value").stdout.strip()
+    a = until(there, 120)
+    if not ok(f"{name}: runs", a, sh(f"journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout): return
     ok(f"{name}: its own page works", until(lambda: any(w in sh(f"curl -sL --max-time 5 http://127.0.0.1:{a['port'] + 10000}/").stdout.lower() for w in words)), sh(f"curl -sLi --max-time 5 http://127.0.0.1:{a['port'] + 10000}/ | head -c 1500; journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout)
     r = sh(f"curl -s --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower(); ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
     x = sh(f"setpriv --reuid=65534 --regid=65534 --clear-groups curl -s --max-time 4 http://127.0.0.1:{a['port'] + 10000}/"); ok(f"{name}: no way around the door", x.returncode != 0, x.stdout[:300])
@@ -55,11 +57,11 @@ if "--quick" not in sys.argv:
 up = lambda: until(lambda: ask("GET", "/health", token="")[0] == 200, 60)
 r = sh("sh install.sh", cwd=SRC, timeout=600); ok("installing it again is an update", r.returncode == 0 and up() and ask("GET", "/system/release")[1]["previous"], r.stdout + r.stderr); ok("the account is still there", ask("GET", "/system", token=me)[0] == 200)
 with tempfile.TemporaryDirectory(dir="/var/tmp") as t:
-    bad = pathlib.Path(t) / "bad"; shutil.copytree(SRC, bad); (bad / "core.py").write_text("this is not Python\n"); r = sh("sh install.sh", cwd=bad, timeout=600)
+    sick = pathlib.Path(t) / "sick"; shutil.copytree(SRC, sick); (sick / "core.py").write_text("this is not Python\n"); r = sh("sh install.sh", cwd=sick, timeout=600)
     ok("a broken version is refused, and the one before comes back", r.returncode != 0 and up() and "previous version is running again" in r.stderr, r.stdout + r.stderr)
 r = sh("sh /opt/voidcloud/install.sh back" if pathlib.Path("/opt/voidcloud.old").is_dir() else "true", timeout=300); ok("going back", r.returncode == 0 and up(), r.stdout + r.stderr)
 r = sh("systemctl restart nftables; sleep 2; nft list ruleset"); ok("the firewall survives a restart of Debian's own", "table inet voidcloud" in r.stdout or "could not be found" in r.stderr, r.stdout + r.stderr)
 r = sh("voidcloud link"); ok("voidcloud link", TOKEN in r.stdout, r.stderr)
 r = sh("voidcloud remove --yes"); left = sh("systemctl list-units --all --plain --no-legend 'voidcloud*' 'voidapp@*' | grep -w active; ls -d /opt/voidcloud* /etc/voidcloud* /etc/systemd/system/void* 2>/dev/null").stdout.strip()
 ok("taking it off again", r.returncode == 0 and not left and "voidcloud" not in sh("nft list ruleset").stdout, r.stdout + r.stderr + left); ok("the files stay", any(pathlib.Path("/srv/data/voidcloud").rglob("hello.txt")))
-print("Everything works.")
+print(f"These did not work: {', '.join(bad)}" if bad else "Everything works."); sys.exit(bool(bad))

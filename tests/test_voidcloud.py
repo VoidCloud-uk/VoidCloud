@@ -1557,6 +1557,8 @@ class Scripts(unittest.TestCase):
             for n in set(re.findall(r"(?:^|[;{}]) *([A-Za-z_]\w*) = (?!=)", t, re.M)) - {"onbeforeunload"}: self.assertRegex(t, rf"(?:const|let|function)\s+{n}\b|(?:const|let) [\[{{][^=;]*\b{n}\b|(?:const|let) [^\n]*, {n} = |let [^=;\n]*\b{n}[,;]|let [^\n]*, {n}[,;]|\(?\b{n}\b(?:, \w+)*\)? =>|function \w+\([^)]*\b{n}\b", f"{f.name}: {n} is never declared")
     def test_page_scripts_have_no_syntax_errors(self):
         for f in [*(P / "server/web").rglob("*.js"), *(P / "apps").rglob("*.js")]:
+            if not os.path.exists(self.JSC):
+                p = subprocess.run(["node", "--input-type=module", "--check"], input=f.read_text(), capture_output=True, text=True); self.assertEqual(p.returncode, 0, f"{f}: {p.stderr}"); continue
             out = subprocess.run([self.JSC, "-e", f"try {{ checkModuleSyntax(readFile({json.dumps(str(f))})) }} catch (e) {{ print(e) }}"], capture_output=True, text=True).stdout; self.assertEqual(out.strip(), "", f)
 
 class NewModule(unittest.TestCase):
