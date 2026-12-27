@@ -1,10 +1,10 @@
-"""New versions of VoidCloud itself. They are in the branch "release" of its project on GitHub: the packed version, the signature
+"""New versions of VoidCloud itself. They are under the tag "release" of its project on GitHub: the packed version, the signature
 of its makers, and what is new. This only fetches them. helper.py checks the signature and installs them."""
 import json, os, re, shutil, tarfile, tempfile, threading, time, urllib.error, urllib.request, zlib
 from pathlib import Path
 from core import Error
 
-SOURCE = "https://codeload.github.com/VoidCloud-uk/VoidCloud/tar.gz/refs/heads/release"
+SOURCE = "https://codeload.github.com/VoidCloud-uk/VoidCloud/tar.gz/refs/tags/release"
 MOST = 40 << 20
 PARTS = {"voidcloud.tar.gz": MOST, "voidcloud.sig": 4096, "release.json": 1 << 16}
 

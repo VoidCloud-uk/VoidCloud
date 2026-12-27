@@ -3,7 +3,7 @@
 # For Debian 12 or newer and systems made from it, such as Ubuntu 22.04 and Raspberry Pi OS. On a PC, a Raspberry Pi or another ARM board.
 set -eu
 KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjjEA8mwdMSZHwluqSfAKbEDoyI/87UpPTWMEPalwXa"
-FROM=${VOIDCLOUD_FROM:-https://codeload.github.com/VoidCloud-uk/VoidCloud/tar.gz/refs/heads/release}
+FROM=${VOIDCLOUD_FROM:-https://codeload.github.com/VoidCloud-uk/VoidCloud/tar.gz/refs/tags/release}
 stop() { echo "$1" >&2; exit 1; }
 
 main() {

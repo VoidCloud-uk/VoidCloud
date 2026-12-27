@@ -1,6 +1,13 @@
 {
  "versions": [
   {
+   "version": "2.25.1",
+   "title": "Updates have a tidier home",
+   "points": [
+    "VoidCloud now gets finished versions from a tag on GitHub, no longer from a second branch"
+   ]
+  },
+  {
    "version": "2.25.0",
    "title": "Bigger apps, games, USB, and one button",
    "points": [
