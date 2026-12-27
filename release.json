@@ -1,9 +1,9 @@
 {
- "version": "2.25.1",
- "sum": "cdbf670775048847d292196da46cb7e94fa8c563f68b7a2d523f10268f034d35",
- "stamp": 1798406908351,
- "title": "Updates have a tidier home",
+ "version": "2.25.2",
+ "sum": "746cd56e619de0041b08988c753ad35db4169ee32a4e154eafadcb2a2b4dcf3f",
+ "stamp": 1798407076457,
+ "title": "The store fits again",
  "points": [
-  "VoidCloud now gets finished versions from a tag on GitHub, no longer from a second branch"
+  "Apps for stronger computers show their whole name, and what they need below it"
  ]
 }
