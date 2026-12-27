@@ -1,11 +1,9 @@
 {
- "version": "2.26.0",
- "sum": "d03cae890d2aabfb43ff9a105a9e28e4272fb9af425072f30576dc0863f7de0d",
- "stamp": 1798407809695,
- "title": "Tidier pages to manage the box",
+ "version": "2.26.1",
+ "sum": "58a23bfa697bf2b07713f949feb3a860d98d6dc6d91e9a087b533ff438e75097",
+ "stamp": 1798408093351,
+ "title": "The whole window",
  "points": [
-  "People, Backup, Storage and System are rebuilt as clear lists, on a computer and on a phone",
-  "Each person has one menu, and a drive shows at once whether it is healthy",
-  "The switches for automatic updates stand together"
+  "People, Backup, Storage, System, My account and Help use the full width of your screen"
  ]
 }
