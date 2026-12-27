@@ -1,7 +1,7 @@
 import { api, q, el, head, section, item, num, button, ask, note, bytes, ago, meter, empty, live, detail, work, toggle } from "/ui.js";
 import { icon } from "/icons.js";
 import { press } from "/player.js";
-import { sheet, line } from "/sheet.js";
+import { sheet, line, halves } from "/sheet.js";
 
 const WORDS = { backup: ["Backup finished", "Backup stopped", "The backup failed"], restore: ["Your files are back", "Stopped", "Putting files back failed"] };
 
@@ -51,10 +51,9 @@ export default async function (view, ctx) {
     const copy = c => line(null, when(c.at), `${c.people.length} ${c.people.length === 1 ? "person" : "people"}${c.where === "box" ? "" : ", on the drive"}${c.id.endsWith("-before") ? ", before you went back" : ""}`, button("Go back", () => use(c))), few = r.copies.slice(0, 3), more = r.copies.slice(3);
     kept.replaceChildren(sheet(line("people", "People and settings", "Copied every day when something changed, and with every backup", button("Copy now", async () => { showCopies(await api("POST", "/safety/copies")); note("People and settings are copied"); })), ...few.map(copy), more.length > 0 && detail(`${more.length} older`, ...more.map(copy))));
   }
-  view.append(head("Backup"), section("", now), section("", sheet(drives, nightly)), way, section("", kept),
-    section("Good to know", sheet(detail("What is copied?", empty("Everyone's files, apps with what they saved, people and settings. Not the trash or Mac backups. The first time can take hours, later only changes are copied.")),
+  view.append(head("Backup"), section("", now), way, halves([section("", sheet(drives, nightly)), section("Good to know", sheet(detail("What is copied?", empty("Everyone's files, apps with what they saved, people and settings. Not the trash or Mac backups. The first time can take hours, later only changes are copied.")),
       detail("What if I delete or change a file?", empty("Deleted files stay on the backup drive. Changed files are replaced by the newer version.")),
       detail("The box is broken. Now what?", empty("Plug the drive into any computer: they are normal files. Or plug it into a new VoidCloud box, go back to your people and settings first, then get your files.")),
-      detail("Who can see the backup?", empty("Anyone who has the drive, because it is not encrypted. Keep it somewhere safe.")))));
+      detail("Who can see the backup?", empty("Anyone who has the drive, because it is not encrypted. Keep it somewhere safe."))))], [section("", kept)]));
   await Promise.all([load(), settings()]); ctx.every(1500, async () => { if (again) await load(); }); ctx.every(6000, async () => { if (!again) await load(); });
 }

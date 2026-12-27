@@ -2,6 +2,8 @@
 import { el } from "/ui.js";
 import { icon } from "/icons.js";
 export const sheet = (...lines) => el("div", { className: "sheet" }, el("div", {}, ...lines));
+// Two sheets side by side when there is room: halves([left, ...], [right, ...])
+export const halves = (...sides) => el("div", { className: "halves" }, ...sides.map(s => el("div", {}, ...s)));
 // picture: the name of an icon, a node or nothing. acts: buttons.
 export const line = (picture, title, sub, ...acts) => {
   const all = acts.filter(Boolean), name = el("strong"), what = el("div", { className: "what" }, name); name.append(...[title].flat()); if (sub) what.append(sub instanceof Node ? sub : el("span", { className: "dim small", textContent: sub }));

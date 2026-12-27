@@ -2,7 +2,7 @@ import { api, q, work, wait, meter, el, head, section, state, button, ask, note,
 import { lightPanel, phonePanel } from "/care.js";
 import { showNews } from "/news.js";
 import { menu, dots } from "/menu.js";
-import { sheet, line, room } from "/sheet.js";
+import { sheet, line, room, halves } from "/sheet.js";
 
 // VoidCloud's own page on the internet.
 function outsidePanel(first) {
@@ -88,8 +88,7 @@ export default async function (view, ctx) {
   care = await api("GET", "/care"); if (!care.lamp) tabs.querySelector('[href="#/system/light"]').textContent = "Alerts"; const set = (key, on) => api("PUT", "/care", JSON.stringify({ [key]: on }));
   if (tab === "advanced") { panels.append(panel("Memory saver", toggle("Squeeze programs that do nothing", care.saver, on => set("saver", on), "Makes room for bigger apps. They wake up by themselves"), saved), panel("Services", services, about)); squeezed(care); ctx.every(20000, () => api("GET", "/care").then(squeezed)); ctx.every(10000, () => logs.open && loadLog()); logs.ontoggle = () => { if (logs.open) loadLog().catch(e => note(e.message, true)); }; return; }
   const way = outsidePanel(await api("GET", "/panel")); ctx.every(5000, async () => { const p = await api("GET", "/panel"); if (!way.contains(document.activeElement)) way.draw(p); });
-  panels.replaceWith(section("Updates", sheet(own, updates)),
-    section("Automatic updates", sheet(toggle("VoidCloud", care.self, async on => { await set("self", on); care.self = on; await loadOwn(); }, "At night, while nobody uses it. If a version doesn't start, the one before comes back"), toggle("Ready-made apps", care.auto, on => set("auto", on), "While nobody uses them. Data and settings are kept"), toggle("Debian", safe.updates, on => api("PUT", "/safety", JSON.stringify({ updates: on })), "Between 3 and 5. Don't pull the plug then"))), way);
+  panels.replaceWith(halves([section("Updates", sheet(own, updates)), way], [section("Automatic updates", sheet(toggle("VoidCloud", care.self, async on => { await set("self", on); care.self = on; await loadOwn(); }, "At night, while nobody uses it. If a version doesn't start, the one before comes back"), toggle("Ready-made apps", care.auto, on => set("auto", on), "While nobody uses them. Data and settings are kept"), toggle("Debian", safe.updates, on => api("PUT", "/safety", JSON.stringify({ updates: on })), "Between 3 and 5. Don't pull the plug then")))]));
   ctx.every(5000, loadOwn); await Promise.all([loadOwn(), live("/system/problems", trouble)]); ctx.every(4000, async () => numbers(await api("GET", "/system"))); ctx.every(20000, () => live("/system/problems", trouble));
   let n = 0; ctx.every(3000, async () => { if (busy || n++ % 10 === 9) await loadUpdates(); });
 }

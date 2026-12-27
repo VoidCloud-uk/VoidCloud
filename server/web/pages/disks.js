@@ -4,7 +4,7 @@ import { sheet, line, badge, room } from "/sheet.js";
 import { api, work, el, head, button, ask, note, bytes, ago, meter } from "/ui.js";
 
 export default async function (view, ctx) {
-  const drives = el("section"), usage = el("div"); let last = "";
+  const drives = el("section", { className: "halves drives" }), usage = el("div"); let last = "";
   view.append(head("Storage"), drives, usage);
 
   async function load() { const { disks } = await api("GET", "/disks"), now = JSON.stringify(disks); if (now !== last) { last = now; drives.replaceChildren(...disks.map(drive)); if (!disks.some(d => !d.system)) drives.append(el("p", { className: "dim small", textContent: "Plug in a USB drive and it will appear here." })); } }

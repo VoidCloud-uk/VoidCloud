@@ -1,6 +1,13 @@
 {
  "versions": [
   {
+   "version": "2.26.1",
+   "title": "The whole window",
+   "points": [
+    "People, Backup, Storage, System, My account and Help use the full width of your screen"
+   ]
+  },
+  {
    "version": "2.26.0",
    "title": "Tidier pages to manage the box",
    "points": [

@@ -18,8 +18,8 @@ export default async function (view, ctx) {
     null, { text: "Remove", icon: "trash", danger: true, run: async () => { if (await ask(`Remove ${p.name} and erase their private files, trash and Mac backup? This can't be undone.`, "Remove person")) { await api("DELETE", "/people/" + p.name); await load(); note(`Removed ${p.name}`); } } }].filter(x => x !== false && x !== undefined);
   async function load() {
     const { people } = await api("GET", "/people"); people.sort((a, b) => !!b.you - !!a.you);
-    list.replaceChildren(sheet(...people.map(p => line(el("span", { className: "appicon face", textContent: p.name[0].toUpperCase() }), [p.name, p.you && badge("You", "wide"), p.admin && badge("Admin")].filter(Boolean), `Added ${date(p.created)}${p.two ? ", two-step login" : ""}`,
-      p.you ? el("a", { className: "button", href: "#/me", textContent: "My account" }) : dots(`Actions for ${p.name}`, () => change(p))))));
+    const all = sheet(...people.map(p => line(el("span", { className: "appicon face", textContent: p.name[0].toUpperCase() }), [p.name, p.you && badge("You", "wide"), p.admin && badge("Admin")].filter(Boolean), `Added ${date(p.created)}${p.two ? ", two-step login" : ""}`,
+      p.you ? el("a", { className: "button", href: "#/me", textContent: "My account" }) : dots(`Actions for ${p.name}`, () => change(p))))); all.classList.add("many"); list.replaceChildren(all);
   }
   await load();
 }
