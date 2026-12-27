@@ -1,0 +1,35 @@
+name: From GitHub
+# What people get: the one line that installs the published version, and an older VoidCloud that updates itself to it.
+on:
+  push:
+    branches: [main]
+    paths: [get.sh, .github/workflows/get.yml]
+  schedule: [{ cron: "40 4 * * 1" }]
+  workflow_dispatch:
+concurrency: { group: get, cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  get:
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [ubuntu-24.04, ubuntu-24.04-arm]
+        way: [new, update]
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - name: Start a fresh Debian 13
+        run: |
+          printf 'FROM debian:13\nRUN apt-get update -q && apt-get install -qy systemd systemd-sysv dbus curl ca-certificates\nCMD ["/sbin/init"]\n' | docker build -q -t box -
+          docker run -d --name box --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" box
+          sleep 5; docker exec box systemctl is-system-running --wait || true
+      - name: One line
+        if: matrix.way == 'new'
+        run: docker exec box sh -c 'curl -fsSL https://raw.githubusercontent.com/VoidCloud-uk/VoidCloud/main/get.sh | sh'
+      - name: An older version
+        if: matrix.way == 'update'
+        run: docker exec -e VOIDCLOUD_BY_HAND=1 box sh -c 'cp -r /src/server /var/tmp/old && cd /var/tmp/old && echo 2.20.0 > VERSION && sh install.sh'
+      - run: docker exec box python3 -I /src/tests/fromgithub.py ${{ matrix.way }}
