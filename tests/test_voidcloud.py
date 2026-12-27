@@ -841,6 +841,16 @@ class Songs(Files):
         (d / "a.mp3").write_bytes(id3((b"TIT2", b"\3Second"), (b"TALB", b"\3Best"), (b"TPE1", b"\3Someone"), (b"TRCK", b"\0" + b"2"))); (d / "plain.wav").write_bytes(b"RIFF")
     def items(self, u): return self.go("GET", "/media?kind=music&fresh=1&" + u)[1]["items"]
     def known(self): self.until(lambda: any(x.get("title") for x in self.items("")))
+    def test_song_lengths_and_years(self):
+        """How long a song plays, from its first bytes and without playing it."""
+        import tags, wave
+        f = self.d / "a.wav"
+        with wave.open(str(f), "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0" * 48000)
+        self.assertEqual(tags.read(str(f))["length"], 3); year = b"\0" + b"2021-05-01"; t = b"TDRC" + len(year).to_bytes(4, "big") + b"\0\0" + year
+        f = self.d / "a.mp3"; f.write_bytes(b"ID3\3\0\0\0\0\0" + bytes([len(t)]) + t + (b"\xff\xfb\x90\0" + b"\0" * 413) * 383); x = tags.read(str(f)); self.assertEqual((x["length"], x["year"]), (10, 2021))
+        f.write_bytes(b"\xff\xfb\x90\0" + b"\0" * 32 + b"Xing\0\0\0\1" + (3829).to_bytes(4, "big") + b"\0" * 900); self.assertEqual(tags.read(str(f))["length"], 100)
+        f = self.d / "a.flac"; f.write_bytes(b"fLaC\x80\0\0\x22" + b"\0" * 10 + (44100 << 44 | 1 << 41 | 15 << 36 | 44100 * 61).to_bytes(8, "big") + b"\0" * 16); self.assertEqual(tags.read(str(f))["length"], 61)
+        f = self.d / "a.opus"; f.write_bytes(b"OggS" + b"\0" * 24 + b"OpusHead" + b"\0" * 99 + b"OggS\0\4" + (48000 * 42).to_bytes(8, "little") + b"\0" * 20); self.assertEqual(tags.read(str(f))["length"], 42)
     def test_tags(self):
         import tags
         t = tags.read(str(self.d / "b.mp3"), True); self.assertEqual((t["title"], t["artist"], t["album"], t["track"], t["art"], t["cover"]), ("First", "Björk", "Best", 1, True, PIC)); self.assertNotIn("cover", tags.read(str(self.d / "b.mp3")))
@@ -861,7 +871,7 @@ class Songs(Files):
         L = "/media/playlists"; code, r = self.go("POST", L, J(name="Party", paths=[one + "b.mp3"])); self.assertEqual(code, 200); i = r["id"]; self.assertEqual(self.go("PUT", f"{L}/{i}", J(add=[one + "a.mp3", "shared/gone.mp3"]))[0], 200); r = self.go("GET", f"{L}/{i}")[1]; self.assertEqual(([x["title"] for x in r["items"]], r["missing"]), (["First", "Second"], 1))
         self.assertEqual(self.go("GET", f"{L}/{i}", "cat")[0], 404); self.assertEqual(self.go("DELETE", f"{L}/{i}", "cat")[0], 404); self.assertEqual(self.go("GET", L, "cat")[1], {"playlists": []})
         for bad in (J(name=""), J(name="x", paths="y"), J(name="x", paths=[1]), J(name="a\nb")): self.assertEqual(self.go("POST", L, bad)[0], 400)
-        self.assertEqual(self.go("PUT", f"{L}/{i}", J(name="New", paths=[]))[0], 200); self.assertEqual(self.go("GET", L)[1]["playlists"], [{"id": i, "name": "New", "songs": 0}]); self.assertEqual(self.go("DELETE", f"{L}/{i}")[0], 200); self.assertEqual(self.go("GET", f"{L}/{i}")[0], 404)
+        self.assertEqual(self.go("PUT", f"{L}/{i}", J(name="New", paths=[]))[0], 200); self.assertEqual(self.go("GET", L)[1]["playlists"], [{"id": i, "name": "New", "songs": 0, "covers": []}]); self.assertEqual(self.go("DELETE", f"{L}/{i}")[0], 200); self.assertEqual(self.go("GET", f"{L}/{i}")[0], 404)
     def test_next_seen_and_subtitles(self):
         d = self.data / "files/Show"; d.mkdir(); [(d / n).write_bytes(b"v") for n in ("E1.mp4", "E2.mp4", "E10.mp4", "E3.avi")]; (d / "E1.en.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n"); (d / "E1.nl.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHoi\n"); N = lambda n: self.go("GET", "/media/next?path=shared/Show/" + n)[1]
         self.go("GET", "/media?kind=video&fresh=1"); r = N("E2.mp4"); self.assertEqual((r["previous"]["name"], r["next"]["name"]), ("E1", "E10")); self.assertEqual((N("E1.mp4")["previous"], N("E10.mp4")["next"], N("nope.mp4")["next"]), (None, None, None))
@@ -1070,7 +1080,12 @@ class AdBlocking(Server):
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(L)
-        self.web = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=self.web.serve_forever, daemon=True).start(); self.up = u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0)); t = socket.socket(); t.bind(u.getsockname()); t.listen(4); self.tcp = t
+        self.web = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=self.web.serve_forever, daemon=True).start(); 
+        for again in range(20):  # one number that is free for both UDP and TCP
+            u, t = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(); u.bind(("127.0.0.1", 0))
+            try: t.bind(u.getsockname()); break
+            except OSError: u.close(); t.close()
+        t.listen(4); self.up, self.tcp = u, t
         def reply(b): name, kind, q = blocker.question(b); asked.append(name.decode()); n = 60 if name.startswith(b"big.") else 1; return b[:2] + b"\x81\x80\0\1" + struct.pack(">HHH", n, 0, 0) + q + (b"\xc0\x0c\0\1\0\1" + struct.pack(">IH", 0 if name.startswith(b"short") else 60, 4) + bytes((9, 8, 7, 6))) * n
         def udp():
             while True:
@@ -1141,8 +1156,10 @@ class Styles(unittest.TestCase):
     def test_no_name_is_used_twice(self):
         """Every app shares one style sheet, so a class may get its own look in one place only."""
         import collections, re
-        css = re.sub(r"@media[^{]*{(?:[^{}]*{[^}]*})*\s*}", "", re.sub(r"/\*.*?\*/", "", (P / "server/web/style.css").read_text(), flags=re.S)); seen = collections.Counter(c for sel in re.findall(r"([^{}]+){[^}]*display:[^}]*}", css) for c in {x.strip() for x in sel.split(",")} if re.fullmatch(r"\.[\w-]+", c))
-        self.assertEqual([c for c, n in seen.items() if n > 1], [])
+        css = re.sub(r"@media[^{]*{(?:[^{}]*{[^}]*})*\s*}", "", re.sub(r"/\*.*?\*/", "", (P / "server/web/style.css").read_text(), flags=re.S)); rules = re.findall(r"([^{}]+){([^}]*)}", css)
+        for what in ("display", "background", "position", "border", "cursor", "touch-action"):
+            seen = collections.Counter(c for sel, body in rules if re.search(rf"(^|[; ]){what}:", body) for c in {x.strip() for x in sel.split(",")} if re.fullmatch(r"\.[\w-]+", c))
+            self.assertEqual([c for c, n in seen.items() if n > 1], [], what)
 
 class PhoneApps(Files):
     """The apps that programs on a phone talk to, with an app password."""

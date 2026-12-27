@@ -1,6 +1,15 @@
 {
  "versions": [
   {
+   "version": "2.27.0",
+   "title": "A proper music player",
+   "points": [
+    "Music is rebuilt: songs, albums, artists, playlists and favourites each have their own page, with big covers and one press to play",
+    "Songs show their length, albums their year, and the three dots do the rest: play next, add to a playlist, go to the album",
+    "Buttons, corners and links look the same on every page"
+   ]
+  },
+  {
    "version": "2.26.1",
    "title": "The whole window",
    "points": [

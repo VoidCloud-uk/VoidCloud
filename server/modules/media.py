@@ -124,7 +124,7 @@ class Media(Module):
                             if kind == "music":
                                 known = self.songs.get(k)
                                 if known and known[:2] == [stamp, s.st_size]: x.update(known[2])
-                                else: self.queue[k] = (e.path, x)
+                                if not known or known[:2] != [stamp, s.st_size] or len(known) < 4: self.queue[k] = (e.path, x)  # 4: read since lengths and years are kept too
                             else:
                                 known = self.dates.get(k)
                                 if known and known[:2] == [stamp, s.st_size]: x["when"] = known[2] or stamp; (dated if known[2] else undated).append(x)
@@ -148,7 +148,7 @@ class Media(Module):
             except KeyError: break
             if x["kind"] == "music":
                 t = {a: b for a, b in tags.read(path).items() if b}
-                with self.lock: self.songs[k] = [x["modified"], x["size"], t]
+                with self.lock: self.songs[k] = [x["modified"], x["size"], t, 1]
                 x.update(t); continue
             when = find_when(path)
             with self.lock: self.dates[k] = [x["modified"], x["size"], when]
@@ -251,7 +251,7 @@ class Media(Module):
             if x["kind"] == "music": out.setdefault(self.album(x), []).append(x)
         def one(key, songs):
             who = {x.get("artist", "") for x in songs}; first = next((x for x in songs if x.get("art")), songs[0])
-            return {"id": key, "name": songs[0].get("album") or songs[0]["folder"].split("/")[-1] or "Other songs", "artist": who.pop() if len(who) == 1 else "Various artists", "songs": len(songs), "path": first["path"], "modified": first["modified"]}
+            return {"id": key, "name": songs[0].get("album") or songs[0]["folder"].split("/")[-1] or "Other songs", "artist": who.pop() if len(who) == 1 else "Various artists", "songs": len(songs), "length": sum(x.get("length", 0) for x in songs), "year": max(x.get("year", 0) for x in songs), "path": first["path"], "modified": first["modified"], "art": bool(first.get("art"))}
         return {"albums": sorted((one(k, v) for k, v in out.items()), key=lambda a: a["name"].lower())}
     @route("GET", "/media/cover", access="user")
     def cover(self, req):
@@ -274,7 +274,15 @@ class Media(Module):
         if not isinstance(paths, list) or len(paths) > 2000 or not all(isinstance(p, str) and len(p) < 4000 for p in paths): raise Error(400, "a playlist has at most 2000 songs")
         return {"name": name.strip(), "paths": paths}
     @route("GET", "/media/playlists", access="user")
-    def playlists(self, req): return {"playlists": [{"id": i, "name": l["name"], "songs": len(l["paths"])} for i, l in sorted(self.mine(req).items(), key=lambda x: x[1]["name"].lower())] if req.user.name else []}
+    def playlists(self, req):
+        if not req.user.name: return {"playlists": []}
+        every, _ = self.everything(req); by = {x["path"]: x for _, x in every if x["kind"] == "music"}
+        def covers(paths):  # up to four, each from another album
+            out = {}
+            for p in paths:
+                if p in by and len(out) < 4: x = by[p]; out.setdefault(self.album(x), {k: x[k] for k in ("path", "modified")})
+            return list(out.values())
+        return {"playlists": [{"id": i, "name": l["name"], "songs": len(l["paths"]), "covers": covers(l["paths"])} for i, l in sorted(self.mine(req).items(), key=lambda x: x[1]["name"].lower())]}
     @route("POST", "/media/playlists", access="user")
     def new_list(self, req):
         mine, l = self.mine(req), self.songs_in(req.json(), {})

@@ -19,6 +19,16 @@ def picture(path, hue, size=(480, 360)):
     path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
 for i in range(36): picture(data / f"files/IMG_2026{12 - i // 8:02}{28 - i % 8 * 3:02}_1200{i:02}.png", i / 36, (360, 480) if i % 5 == 2 else (480, 360))
 import datetime
+def song(path, title, artist, album, n, year, hue, seconds):
+    """A silent MP3 with everything written inside."""
+    art = path.parent / "cover.png"
+    if hue is not None and not art.exists(): picture(art, hue, (300, 300))
+    frame = lambda k, d: k + len(d).to_bytes(4, "big") + b"\0\0" + d; text = lambda k, s: frame(k, b"\1" + s.encode("utf-16"))
+    t = text(b"TIT2", title) + text(b"TPE1", artist) + text(b"TALB", album) + text(b"TRCK", str(n)) + text(b"TYER", str(year)); z = len(t); path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"ID3\3\0\0" + bytes(z >> s & 127 for s in (21, 14, 7, 0)) + t + (b"\xff\xfb\x90\0" + b"\0" * 413) * int(seconds * 38.28))
+WORDS = "Slow Morning,Paper Boats,Northern Line,Salt and Smoke,Glass Rivers,The Long Way Round,Afterglow,Streetlight,Tin Roof Rain,Ninety Miles,Quiet Company,Home by Dark".split(",")
+for i, (who, album, year, hue) in enumerate((("Mara Vale", "Harbour Songs", 2021, .58), ("Mara Vale", "Winter Tapes", 2024, .72), ("The Copper Kites", "Fields of Static", 2018, .04), ("The Copper Kites", "Second Wind", 2022, .12), ("Juno Hart", "Neon Garden", 2025, .86), ("Oskar Lind", "Piano for Small Rooms", 2016, None), ("Delta Arcade", "High Score", 2023, .33))):
+    for n in range(1, 9): w = WORDS[(i * 5 + n) % 12]; song(data / f"files/Music/{who}/{album}/{n:02} {w}.mp3", w, who, album, n, year, hue, 20 + (i * 37 + n * 23) % 90)
 for i, y in enumerate((2023, 2024, 2025)): picture(data / f"files/Photos/IMG_{y}{datetime.date.today():%m%d}_1500{i:02}.png", .1 + i / 5)
 clip = (P / "tests/camera.mp4").read_bytes(); films = data / "files/Films"; films.mkdir()
 def film(path, mb): path.parent.mkdir(parents=True, exist_ok=True); f = path.open("wb"); f.write(clip); f.write((mb << 20).to_bytes(4, "big") + b"free"); f.seek(mb << 20, 1); f.write(b"\0"); f.close()

@@ -12,7 +12,7 @@ const seen = path => api("POST", "/files/seen" + q({ path })).catch(() => {});  
 export const save = async x => { el("a", { href: (await api("POST", "/files/link" + q({ path: x.path }))).url, download: "" }).click(); };
 // Several files or folders arrive as one .zip.
 export const saveAll = async paths => { el("a", { href: (await api("POST", "/files/zip", JSON.stringify({ paths }))).url, download: "" }).click(); };
-export const favourite = (list, on) => api("POST", "/media/favourites", JSON.stringify({ paths: list.map(x => x.path), on })).then(() => { for (const x of list) x.fav = on; });
+export const favourite = (list, on) => api("POST", "/media/favourites", JSON.stringify({ paths: list.map(x => x.path), on })).then(() => { for (const x of list) x.fav = on; const now = music.list[music.at]; if (now && list.some(x => x.path === now.path)) { now.fav = on; starred(now); } });
 // Asks first. Gives the items that are gone.
 export async function remove(list) {
   const usb = list.some(x => x.path.startsWith("shared/USB-")), what = list.length === 1 ? list[0].name : list.length + " items", gone = [];
@@ -99,11 +99,15 @@ export async function cover(box, x) {
   const k = id(x); if (!covers.has(k)) { let u = ""; try { u = URL.createObjectURL(await raw("/media/cover" + q({ path: x.path, v: x.modified }))); } catch {} covers.set(k, u); if (covers.size > 600) { const [o, old] = covers.entries().next().value; covers.delete(o); if (old) URL.revokeObjectURL(old); } }
   const u = covers.get(k); if (u && box.song === x) { box.classList.add("pictured"); box.replaceChildren(el("img", { src: u, alt: "" })); } return u;
 }
-export const coverBox = (x, kind = "mini") => { const b = el("span", { className: kind }, icon("music")); b.song = x; return b; };
+// Without a picture an album gets a colour of its own, the same everywhere.
+const tint = t => { let n = 7; for (const c of t) n = (n * 31 + c.charCodeAt(0)) >>> 0; return n % 8 + 1; };
+export const coverBox = (x, kind = "mini") => { const b = el("span", { className: `${kind} art hue${tint(x.album || x.folder?.split("/").at(-1) || x.name || "")}` }, icon("music")); b.song = x; return b; };
 const mix = list => { const l = [...list]; for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; };
 export async function play(list, at) { const m = music; m.whole = list; const x = list[at]; m.list = m.shuffle ? [x, ...mix(list.filter(y => y !== x))] : [...list]; await go(m.shuffle ? 0 : at); }
-// Puts songs after the one that plays now.
-export async function queue(songs) { const m = music; if (!m.list.length) return play(songs, 0); m.list.splice(m.at + 1, 0, ...songs); note(songs.length === 1 ? `${songName(songs[0])} plays next` : `${songs.length} songs play next`); m.changed?.(); }
+// The buttons Play and Shuffle: from the first song, or mixed.
+export function start(list, mixed) { const m = music; m.shuffle = mixed; localStorage.shuffle = mixed ? 1 : 0; m.audio?.dispatchEvent(new Event("modes")); return play(list, mixed ? Math.floor(Math.random() * list.length) : 0); }
+// Puts songs after the one that plays now, or after all others.
+export async function queue(songs, last) { const m = music; if (!m.list.length) return play(songs, 0); m.list.splice(last ? m.list.length : m.at + 1, 0, ...songs); note(`${songs.length === 1 ? songName(songs[0]) : songs.length + " songs"} ${last ? songs.length === 1 ? "plays last" : "play last" : songs.length === 1 ? "plays next" : "play next"}`); m.changed?.(); }
 // Shuffle and repeat, for the bar and for the large view. Both show the same.
 function modes(until) {
   const m = music, a = m.audio, names = { "": "Repeat is off", all: "Repeats everything", one: "Repeats this song" }, told = () => a.dispatchEvent(new Event("modes"));
@@ -111,17 +115,20 @@ function modes(until) {
   const again = press("repeat", "", () => { m.repeat = { "": "all", all: "one", one: "" }[m.repeat]; localStorage.repeat = m.repeat; told(); note(names[m.repeat]); }, "rest");
   const draw = () => { mixed.ariaPressed = String(m.shuffle); again.title = again.ariaLabel = names[m.repeat]; again.ariaPressed = String(!!m.repeat); again.classList.toggle("once", m.repeat === "one"); }; a.addEventListener("modes", draw, { signal: until }); draw(); return [mixed, again];
 }
+const starred = x => { const s = music.star; if (s?.show) { s.classList.toggle("lit", !!x.fav); s.title = s.ariaLabel = x.fav ? "Take off my favourites" : "Add to my favourites"; } };
 const back = () => { const m = music; return m.audio.currentTime > 4 || !m.at ? void (m.audio.currentTime = 0) : go(m.at - 1); };
 function build() {
   const m = music, a = m.audio = el("audio"), c = controls(a), [mixed, again] = modes(), large = t => () => nowPlaying(t); m.title = el("button", { type: "button", className: "name", title: "Show it large", onclick: large("next") }); m.art = el("span");
-  m.bar = el("div", { id: "player" }, el("div", { className: "song" }, m.art, m.title), el("div", { className: "middle" }, el("div", { className: "keys" }, mixed, press("previous", "Previous", back), c.go, press("next", "Next", () => next(true)), again), el("div", { className: "line" }, c.now, c.at, c.all)), el("div", { className: "keys end" }, press("lyrics", "Lyrics", large("lyrics"), "rest"), press("queue", "What plays next", large("next"), "rest"), el("span", { className: "keys rest" }, c.quiet, c.sound), press("close", "Stop and close", stop)));
+  m.star = session.user && !session.key ? press("star", "Add to my favourites", async () => { const x = m.list[m.at]; await favourite([x], !x.fav); m.changed?.(); }, "rest") : el("span");
+  for (const n of ["play", "pause", "emptied"]) a.addEventListener(n, () => document.body.classList.toggle("paused", a.paused));
+  m.bar = el("div", { id: "player" }, el("div", { className: "song" }, m.art, m.title, m.star), el("div", { className: "middle" }, el("div", { className: "keys" }, mixed, press("previous", "Previous", back), c.go, press("next", "Next", () => next(true)), again), el("div", { className: "line" }, c.now, c.at, c.all)), el("div", { className: "keys end" }, press("lyrics", "Lyrics", large("lyrics"), "rest"), press("queue", "What plays next", large("next"), "rest"), el("span", { className: "keys rest" }, c.quiet, c.sound), press("close", "Stop and close", stop)));
   let told = null; a.addEventListener("timeupdate", () => { const x = m.list[m.at]; if (x && told !== x && a.currentTime > Math.min(30, (a.duration || 60) / 2)) { told = x; if (session.user) api("POST", "/audio/played", JSON.stringify({ path: x.path })).catch(() => {}); } });
   a.onended = () => m.sleep === "song" ? (m.sleep = null, stop()) : next(false).catch(e => note(e.message, true)); a.onerror = () => { if (a.getAttribute("src")) note(`Your browser can't play ${songName(m.list[m.at])}`, true); };
   const s = navigator.mediaSession; if (s) for (const [k, f] of [["nexttrack", () => next(true)], ["previoustrack", () => go(Math.max(0, m.at - 1))], ["play", () => a.play()], ["pause", () => a.pause()], ["seekto", e => { a.currentTime = e.seekTime; }]]) try { s.setActionHandler(k, f); } catch {}
 }
 async function go(at) {
   const m = music, x = m.list[at]; if (!x) return; m.at = at; if (!m.audio) build(); const src = await url(x.path); if (m.list[m.at] !== x) return;
-  document.body.append(m.bar); document.body.classList.add("playing"); m.title.replaceChildren(el("strong", { textContent: songName(x) }), el("span", { className: "dim small", textContent: songBy(x) })); const art = coverBox(x); art.onclick = () => nowPlaying("next"); m.art.replaceWith(art); m.art = art; m.audio.src = src;
+  document.body.append(m.bar); document.body.classList.add("playing"); m.title.replaceChildren(el("strong", { textContent: songName(x) }), el("span", { className: "dim small", textContent: songBy(x) })); const art = coverBox(x); art.onclick = () => nowPlaying("next"); m.art.replaceWith(art); m.art = art; starred(x); m.audio.src = src;
   const s = navigator.mediaSession, about = { title: songName(x), artist: x.artist || "", album: x.album || x.folder?.split("/").at(-1) || "" }; if (s) s.metadata = new MediaMetadata(about); cover(art, x).then(u => { if (u && s && m.list[m.at] === x) s.metadata = new MediaMetadata({ ...about, artwork: [{ src: u }] }); });
   await m.audio.play().catch(() => {}); m.changed?.(); const y = m.list[at + 1]; if (y) url(y.path).catch(() => {});
 }

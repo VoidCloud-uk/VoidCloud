@@ -11,7 +11,7 @@ const START = {
 };
 const isOn = a => ["running", "starting", "asleep"].includes(a.state), titled = a => a.title || a.name;
 const openLink = (a, kind = "") => el("a", { className: "button " + kind, href: appLink(a), textContent: "Open" });
-const go = to => { location.hash = "#/apps" + (to ? "/" + to : ""); }, back = (to = "", text = "All apps") => el("p", {}, el("a", { href: "#/apps" + to, textContent: text }));
+const go = to => { location.hash = "#/apps" + (to ? "/" + to : ""); }, back = (to = "", text = "All apps") => el("p", {}, el("a", { className: "goback", href: "#/apps" + to, textContent: text }));
 // The short name used in addresses, made from whatever someone typed.
 const short = t => t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 32).replace(/-+$/, "") || "app";
 const PROBLEM = "It stopped because of a problem.";

@@ -1,7 +1,7 @@
 // The lists on the pages under Manage the box: one box, with a line for each thing. What it is on the left, what you can do on the right.
 import { el } from "/ui.js";
 import { icon } from "/icons.js";
-export const sheet = (...lines) => el("div", { className: "sheet" }, el("div", {}, ...lines));
+export const sheet = (...lines) => el("div", { className: "slab" }, el("div", {}, ...lines));
 // Two sheets side by side when there is room: halves([left, ...], [right, ...])
 export const halves = (...sides) => el("div", { className: "halves" }, ...sides.map(s => el("div", {}, ...s)));
 // picture: the name of an icon, a node or nothing. acts: buttons.
