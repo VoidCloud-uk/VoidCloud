@@ -34,7 +34,7 @@ ok("a stranger gets nothing", ask("GET", "/system", token="")[0] == 401)
 rules = sh("nft list ruleset").stdout; ok("the firewall", "table inet voidcloud" in rules and "voidcloud gate" in rules, rules)
 c, d = ask("PUT", "/files?path=mine/hello.txt", {"hello": "there"}, me); ok("a file goes in", c == 200, d); c, d = ask("GET", "/files?path=mine", token=me); ok("and is there", c == 200 and "hello.txt" in json.dumps(d), d)
 
-BIG = {"jellyfin": ("jellyfin", ("jellyfin",), 400), "gitea": ("gitea", ("gitea",), 400), "code": ("code", ("vscode", "code-server"), 400), "stirling": ("stirling", ("stirling",), 500), "nodered": ("nodered", ("node-red",), 500), "octoprint": ("octoprint", ("octoprint",), 500), "zigbee": ("zigbee", ("zigbee",), 300),
+BIG = {"jellyfin": ("jellyfin", ("jellyfin_credentials",), 400), "gitea": ("gitea", ("gitea",), 400), "code": ("code", ("vscode", "code-server"), 400), "stirling": ("stirling", ("stirling",), 500), "nodered": ("nodered", ("node-red",), 500), "octoprint": ("octoprint", ("octoprint",), 500), "zigbee": ("zigbee", ("zigbee",), 300),
        **{g: (g, ("<title>",), 60) for g in ("paper", "terraria", "factorio", "valheim", "palworld")}, "terminal": ("terminal", ("ttyd", "<title>terminal"), 60), "linux": ("linux", ("<title>linux",), 60)}
 GAMES = {"paper": 420, "terraria": 420, "factorio": 300, "valheim": 700, "palworld": 900}
 def inside(name, method, path, body=None):
