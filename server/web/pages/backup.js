@@ -1,11 +1,12 @@
-import { api, q, el, head, section, item, num, button, act, ask, note, bytes, ago, meter, empty, live, detail, work, panel, toggle } from "/ui.js";
+import { api, q, el, head, section, item, num, button, ask, note, bytes, ago, meter, empty, live, detail, work, toggle } from "/ui.js";
 import { icon } from "/icons.js";
 import { press } from "/player.js";
+import { sheet, line } from "/sheet.js";
 
 const WORDS = { backup: ["Backup finished", "Backup stopped", "The backup failed"], restore: ["Your files are back", "Stopped", "Putting files back failed"] };
 
 export default async function (view, ctx) {
-  const now = el("div"), drives = el("div", { className: "gap" }), way = el("section", { hidden: true }), kept = el("div"), nightly = el("div"); let was = "", again = false, looking = "", night;
+  const now = el("div"), drives = el("div"), way = el("section", { className: "panel", hidden: true }), kept = el("div"), nightly = el("div"); let was = "", again = false, looking = "", night;
   const load = async () => { const r = await live("/backup", draw); again = r.job.state === "running"; return r; };
   const open = d => work("Opening the drive", async () => { await api("POST", `/disks/${d.disk}/open/${d.part}`); await load(); await settings(); });
   const start = d => async () => { await api("POST", "/backup/start", JSON.stringify({ folder: d.folder })); await load(); };
@@ -34,9 +35,9 @@ export default async function (view, ctx) {
       ...(j.missed ? [detail(`${j.missed} not copied`, ...j.problems.map(p => item(p.name, el("span", { className: "dim small", textContent: p.why }))))] : []));
     if (was === "running" && !busy) { note(j.state === "done" ? done : j.state === "stopped" ? stopped : failed, j.state === "failed"); if (looking) way.look(); settings().catch(() => {}); } was = j.state;
     if (looking && !r.drives.some(d => d.folder === looking)) { way.hidden = true; looking = ""; }
-    drives.replaceChildren(...r.drives.map(d => { const m = meter(d.used / d.space, d.name); m.classList.add("grow"); return el("div", { className: "panel gap" }, el("div", { className: "head" }, el("div", {}, el("h2", { textContent: d.name }), el("p", { className: "dim small", textContent: d.last ? `Last backup ${ago(d.last.time)}, ${d.last.files.toLocaleString()} files${d.last.missed ? `, ${d.last.missed} not copied` : ""}` : "No backup on this drive yet" })), !busy && el("div", { className: "row" }, button("Get files back", () => look(d)), button("Back up now", start(d), "main"))), el("div", { className: "row" }, m, num(`${bytes(d.space - d.used)} free`))); }),
-      ...r.closed.map(d => el("div", { className: "panel head" }, el("div", {}, el("h2", { textContent: d.name }), el("p", { className: "dim small", textContent: `${bytes(d.size)}, plugged in but not open yet` })), button("Open", () => open(d), "main"))),
-      ...(r.drives.length || r.closed.length ? [] : [el("div", { className: "panel gap" }, el("strong", { textContent: "Plug in a USB drive" }), el("p", { className: "dim", textContent: "It shows up here by itself. Nothing on it is erased." }))]));
+    drives.replaceChildren(...r.drives.map(d => { const m = meter(d.used / d.space, d.name); const l = line("disks", d.name, d.last ? `Last backup ${ago(d.last.time)}, ${d.last.files.toLocaleString()} files${d.last.missed ? `, ${d.last.missed} not copied` : ""}` : "No backup on this drive yet", !busy && button("Get files back", () => look(d)), !busy && button("Back up now", start(d), "main")); l.querySelector(".what").append(m, el("span", { className: "dim small", textContent: `${bytes(d.space - d.used)} free` })); return l; }),
+      ...r.closed.map(d => line("disks", d.name, `${bytes(d.size)}, plugged in. Open it to back up to it`, button("Open", () => open(d), "main"))),
+      ...(r.drives.length || r.closed.length ? [] : [line("disks", "Plug in a USB drive", "It shows up here by itself. Nothing on it is erased.")]));
   }
 
   // People, passwords and settings: a copy every day, on the box and on the drive.
@@ -47,13 +48,13 @@ export default async function (view, ctx) {
       if (!await ask(`Go back to the people and settings of ${when(c.at)}? People added since then lose their account, and passwords are as they were. Files stay. Everyone has to log in again.`, "Go back")) return;
       await work("Putting people and settings back", async step => { await api("POST", "/safety/restore", JSON.stringify({ where: c.where, id: c.id })); step(null, "Starting again"); await new Promise(r => setTimeout(r, 9000)); const end = Date.now() + 180000; while (Date.now() < end) { try { const x = await fetch("/health", { cache: "no-store" }); if (x.ok) return location.reload(); } catch {} await new Promise(r => setTimeout(r, 2000)); } throw Error("VoidCloud has not come back yet. Wait a minute, then load this page again."); });
     };
-    const line = c => item(el("span", {}, when(c.at), el("span", { className: "dim small", textContent: `  ${c.people.length} ${c.people.length === 1 ? "person" : "people"}${c.where === "box" ? "" : ", on the drive"}${c.id.endsWith("-before") ? ", before you went back" : ""}` })), button("Go back to this", () => use(c))), few = r.copies.slice(0, 3), more = r.copies.slice(3);
-    kept.replaceChildren(panel("People and settings", el("div", { className: "row" }, el("span", { className: "dim small grow", textContent: "Copied every day when something changed, and with every backup." }), button("Copy now", async () => { showCopies(await api("POST", "/safety/copies")); note("People and settings are copied"); })), ...few.map(line), more.length ? detail(`${more.length} older`, ...more.map(line)) : ""));
+    const copy = c => line(null, when(c.at), `${c.people.length} ${c.people.length === 1 ? "person" : "people"}${c.where === "box" ? "" : ", on the drive"}${c.id.endsWith("-before") ? ", before you went back" : ""}`, button("Go back", () => use(c))), few = r.copies.slice(0, 3), more = r.copies.slice(3);
+    kept.replaceChildren(sheet(line("people", "People and settings", "Copied every day when something changed, and with every backup", button("Copy now", async () => { showCopies(await api("POST", "/safety/copies")); note("People and settings are copied"); })), ...few.map(copy), more.length > 0 && detail(`${more.length} older`, ...more.map(copy))));
   }
-  view.append(head("Backup"), section("", now), section("", drives), way, section("", el("div", { className: "panel" }, nightly)), section("", kept),
-    section("Good to know", detail("What is copied?", empty("Everyone's files, apps with what they saved, people and settings. Not the trash or Mac backups. The first time can take hours, later only changes are copied.")),
+  view.append(head("Backup"), section("", now), section("", sheet(drives, nightly)), way, section("", kept),
+    section("Good to know", sheet(detail("What is copied?", empty("Everyone's files, apps with what they saved, people and settings. Not the trash or Mac backups. The first time can take hours, later only changes are copied.")),
       detail("What if I delete or change a file?", empty("Deleted files stay on the backup drive. Changed files are replaced by the newer version.")),
       detail("The box is broken. Now what?", empty("Plug the drive into any computer: they are normal files. Or plug it into a new VoidCloud box, go back to your people and settings first, then get your files.")),
-      detail("Who can see the backup?", empty("Anyone who has the drive, because it is not encrypted. Keep it somewhere safe."))));
+      detail("Who can see the backup?", empty("Anyone who has the drive, because it is not encrypted. Keep it somewhere safe.")))));
   await Promise.all([load(), settings()]); ctx.every(1500, async () => { if (again) await load(); }); ctx.every(6000, async () => { if (!again) await load(); });
 }

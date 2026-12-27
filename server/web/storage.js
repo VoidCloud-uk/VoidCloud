@@ -1,6 +1,7 @@
 // The storage analyser on the Storage page: what fills the drive, a map of the folders, big, old and double files.
 import { toHash, api, q, el, button, act, note, panel, bytes, ago, date, empty, meter, num, item, chart } from "/ui.js";
 import { remove } from "/player.js";
+import { sheet, line } from "/sheet.js";
 const NAMES = { photos: "Photos", videos: "Videos", music: "Music", documents: "Documents", archives: "Archives", apps: "Apps", backups: "Mac backups", trash: "Trash", other: "Other" };
 const link = p => "#/files/" + p.split("/").map(toHash).join("/"), above = p => p.split("/").slice(0, -1).join("/");
 
@@ -17,8 +18,8 @@ function tiles(list, x, y, w, h) {
 }
 
 export async function analyser(view, ctx) {
-  const top = el("div"), rest = el("div", { className: "panels" }), state = el("p", { className: "dim small" }), more = button("Look again", () => start("measure"), "", ""), bar = el("span", { className: "meter moving", hidden: true }, el("i")); let first = true, was = "", at = "", tab = "big";
-  view.append(el("section", {}, el("div", { className: "head" }, el("h2", { textContent: "What fills the drive" }), more), state, bar, top, rest));
+  const top = el("div"), rest = el("div", { className: "panels" }), state = el("p", { className: "dim small" }), more = button("Look again", () => start("measure"), "", ""), bar = el("span", { className: "meter moving", hidden: true }, el("i")); const title = el("div", { className: "head", hidden: true }, el("h2", { textContent: "What fills the drive" }), more); let first = true, was = "", at = "", tab = "big";
+  view.append(el("section", {}, title, state, bar, top, rest));
   const start = async what => { await api("POST", "/usage/" + what); await load(); };
   async function map(box, path) {
     const f = await api("GET", "/usage/folder" + q({ path })); if (!ctx.alive()) return; at = path; const parts = path ? path.split("/") : [], W = box.clientWidth || 600, H = W < 500 ? 260 : 320, some = f.items.filter(i => i.size > f.size * .002).slice(0, 40);
@@ -34,7 +35,7 @@ export async function analyser(view, ctx) {
     return rows.length ? el("div", { className: "biglist" }, ...rows.slice(0, 40).map(f => item(el("a", { href: link(above(f.path)), textContent: f.path.split("/").pop() }, ), el("small", { className: "dim", textContent: f.when ? date(f.when) : "" }), num(bytes(f.size)), button("Delete", async () => { const gone = await remove([{ path: f.path, name: f.path.split("/").pop() }]); if (gone.length) { rows.splice(rows.indexOf(f), 1); draw(); } })))) : empty(none);
   }
   async function draw(u) {
-    if (!u.at) { rest.replaceChildren(); top.replaceChildren(u.busy ? "" : el("div", { className: "panel gap" }, el("p", { textContent: "See what takes up the room, and find files you have twice." }), el("div", { className: "row" }, button("Look through my drive", () => start("measure"), "main")))); return; }
+    if (!u.at) { rest.replaceChildren(); top.replaceChildren(u.busy ? "" : sheet(line("chart", "What fills the drive", "See what takes up the room, and find files you have twice", button("Look", () => start("measure"))))); return; }
     const kinds = Object.keys(NAMES).filter(k => u.kinds[k]?.[0]).map(k => [k, ...u.kinds[k]]), sum = kinds.reduce((s, k) => s + k[1], 0), whole = u.total, strip = el("div", { className: "stack100", role: "img", ariaLabel: "Space by kind of file" }, ...kinds.map(([k, s]) => { const i = el("i", { className: "k-" + k, title: `${NAMES[k]}: ${bytes(s)}` }); i.style.flexGrow = s; return i; }));
     const legend = el("div", { className: "legend" }, ...kinds.map(([k, s, n]) => el("div", {}, el("i", { className: "k-" + k }), el("span", { textContent: NAMES[k] }), el("b", { textContent: bytes(s) }), el("small", { className: "dim", textContent: n === 1 ? "1 file" : n.toLocaleString() + " files" }))));
     const box = el("div", { className: "gap" }); top.replaceChildren(el("div", { className: "gap" }, el("p", {}, el("strong", { textContent: bytes(sum) }), ` of your files, ${bytes(u.free)} still free of ${bytes(whole)}`), strip, legend), el("section", {}, el("h2", { textContent: "Map of the folders" }), el("p", { className: "dim small", textContent: "The bigger the tile, the more it holds. Press one to look inside." }), box)); if (first) { first = false; const f = await api("GET", "/usage/folder?path="), big = f.items[0]; if (big?.path && big.size > f.size * .85) at = big.path; } await map(box, at).catch(() => map(box, ""));
@@ -47,7 +48,7 @@ export async function analyser(view, ctx) {
     const show = () => box.replaceChildren(...(c.at ? [el("p", { textContent: c.groups.length ? `Removing the extra copies frees ${bytes(c.waste)}.` : "You have no file twice." }), el("div", { className: "biglist" }, ...c.groups.slice(0, 40).map(g => el("details", { className: "more" }, el("summary", {}, g.files[0].split("/").pop(), el("small", { className: "dim", textContent: ` ${g.files.length} times, ${bytes(g.size)} each` })), ...g.files.map(f => item(el("a", { href: link(above(f)), textContent: above(f).replace(/^mine/, "My files").replace(/^shared/, "Shared") }), g.files.length > 1 && button("Delete this one", async () => { if ((await remove([{ path: f, name: f.split("/").pop() }])).length) { g.files.splice(g.files.indexOf(f), 1); c.waste -= g.size; if (g.files.length < 2) c.groups.splice(c.groups.indexOf(g), 1); show(); } })))))), el("p", { className: "dim small", textContent: `Checked ${ago(c.at)}.` })] : [el("p", { className: "dim", textContent: "Looks inside files of 1 MB and more. It can take hours, and you can close this page." })]), el("div", { className: "row" }, again)); show();
   }
   async function load() {
-    const u = await api("GET", "/usage"); if (!ctx.alive()) return; bar.hidden = !u.busy; more.hidden = !u.at || !!u.busy; const known = u.part != null; bar.classList.toggle("moving", !known); bar.firstChild.style.width = known ? u.part * 100 + "%" : "";
+    const u = await api("GET", "/usage"); if (!ctx.alive()) return; bar.hidden = !u.busy; title.hidden = !u.at && !u.busy; more.hidden = !u.at || !!u.busy; const known = u.part != null; bar.classList.toggle("moving", !known); bar.firstChild.style.width = known ? u.part * 100 + "%" : "";
     state.textContent = u.busy ? `${u.busy === "copies" ? "Comparing files" : "Looking"}: ${u.count.toLocaleString()} files so far${known ? `, ${Math.round(u.part * 100)}%` : ""}` : u.at ? `${u.files.toLocaleString()} files, counted ${ago(u.at)}.` : ""; const now = JSON.stringify([u.at, u.busy === "copies"]); if (now !== was && !(u.busy && was)) { was = now; await draw(u); }
   }
   await load(); ctx.every(3000, load);

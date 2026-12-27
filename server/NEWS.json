@@ -1,6 +1,15 @@
 {
  "versions": [
   {
+   "version": "2.26.0",
+   "title": "Tidier pages to manage the box",
+   "points": [
+    "People, Backup, Storage and System are rebuilt as clear lists, on a computer and on a phone",
+    "Each person has one menu, and a drive shows at once whether it is healthy",
+    "The switches for automatic updates stand together"
+   ]
+  },
+  {
    "version": "2.25.2",
    "title": "The store fits again",
    "points": [
