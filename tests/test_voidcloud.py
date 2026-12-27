@@ -1529,6 +1529,26 @@ class Everything(Library):
     def test_goes_on_after_a_restart(self):
         s = self.mod["system"]; s.note_all.write_text("{}"); self.box.job_result = lambda a: {"error": "it did not start"} if a == "release" else {}; s.start(); self.until(lambda: not s.all["busy"]); self.assertEqual(s.all["bad"], ["VoidCloud: it did not start"]); self.assertFalse(s.note_all.exists())
 
+class HandOver(unittest.TestCase):
+    """An app with a program from other makers: our page while it arrives, then the program itself, behind the login."""
+    def test_our_page_makes_room(self):
+        import hashlib, socket, subprocess
+        prog = b"import os, sys\nfrom http.server import *\nclass H(BaseHTTPRequestHandler):\n    def do_GET(s): b = ('program for ' + str(s.headers.get('X-Name'))).encode(); s.send_response(200); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)\nHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n"
+        with tempfile.TemporaryDirectory() as t, socket.socket() as a, socket.socket() as b:
+            t = Path(t); code = t / "code"; code.mkdir(); (t / "data").mkdir(); [s.bind(("127.0.0.1", 0)) for s in (a, b)]; port, inner = a.getsockname()[1], b.getsockname()[1]; a.close(); b.close(); (t / "prog").write_bytes(prog)
+            with tarfile.open(t / "more.tar", "w") as x: x.add(t / "prog", "loose")
+            for f in [*(P / "apps/kit").iterdir(), *(P / "server/web" / n for n in ("ui.js", "icons.js", "style.css", "theme.js"))]:
+                if f.is_file(): (code / f.name).write_bytes(f.read_bytes())
+            (code / "main.py").write_text(f"import official, front, subprocess, sys\nofficial.fetch = lambda url, timeout: open(url, 'rb')\ndef start(at): assert (at / 'more/loose').is_file(); front.run(subprocess.Popen([sys.executable, str(at / 'prog'), '{inner}']), {inner}, lambda m, p, h, who, admin: {{'X-Name': who}})\nofficial.Official('T', '1', {str(t / 'prog')!r}, {len(prog)}, start, sum={hashlib.sha256(prog).hexdigest()!r}, also=[('more', {str(t / 'more.tar')!r}, 9, '')], alone='prog').run()\n")
+            p = subprocess.Popen([sys.executable, "-u", "main.py"], cwd=code, env={**os.environ, "PORT": str(port), "DATA_DIR": str(t / "data"), "VOIDCLOUD_KEY": "k", "PYTHONDONTWRITEBYTECODE": "1"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True); got, end = b"", time.time() + 20
+            try:
+                while got != b"program for ann" and time.time() < end:
+                    try: got = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"X-VoidCloud-Key": "k", "X-VoidCloud-User": "ann"}), timeout=5).read()
+                    except OSError: pass
+                    time.sleep(.1)
+            finally: os.killpg(p.pid, 15); said = p.communicate()[0]
+            self.assertEqual(got, b"program for ann", said)
+
 class Games(unittest.TestCase):
     """The part that all game servers share, with a pretend game."""
     GAME = "import sys\nprint('World made\\nDone (1.2s)! For help', flush=True)\nopen('world/level.dat', 'a').write('x' * 2000)\nfor l in sys.stdin:\n    l = l.strip()\n    print('got ' + l, flush=True)\n    if l == 'join': print('[1]: Ann joined the game', flush=True)\n    if l == 'leave': print('[1]: Ann left the game', flush=True)\n    if l == 'crash': sys.exit(3)\n    if l == 'stop': break\n"
@@ -1569,6 +1589,8 @@ class Games(unittest.TestCase):
         for bad in ({"size": 3}, {"name": ""}, {"name": 'a"b'}, {"name": "a\nb"}, {"name": "x" * 21}): self.assertEqual(put(bad)[0], 400, bad)
         self.assertEqual(put({"name": "New", "size": 2})[1], {"restarted": True}); self.is_on(); self.assertEqual((self.at / "server/said.txt").read_text(), "New"); self.assertEqual(self.open_to(), []); put({"outside": True}); self.assertEqual(self.open_to(), ["25999/tcp"]); put({"real": False}); self.assertEqual(self.open_to(), []); self.is_on()
         self.assertEqual(self.ask("POST", "/copies", {})[0], 200); self.is_on(); name = self.state()["copies"][0]["name"]; f = self.at / "server/world/level.dat"; f.write_text("broken"); self.assertEqual(self.ask("POST", "/copies/" + name.replace(" ", "%20") + "/back", {})[0], 200); self.assertTrue(f.read_text().startswith("xx")); self.assertEqual(len(self.state()["copies"]), 2)
+        for i in range(9): f = self.at / "copies" / f"old {i}.zip"; f.write_text("x"); os.utime(f, (i + 1, i + 1))
+        self.is_on(); self.assertEqual(self.ask("POST", "/copies", {})[0], 200); left = [c["name"] for c in self.state()["copies"]]; self.assertEqual(len(left), 8); self.assertIn("old 8.zip", left); self.assertNotIn("old 2.zip", left)
         self.is_on(); self.assertEqual(self.ask("POST", "/new", {"seed": "a b;c"})[0], 400); self.assertEqual(self.ask("POST", "/new", {"seed": "77"})[0], 200); self.is_on(); self.assertEqual((self.at / "server/said.txt").read_text(), "New77")
         self.assertEqual(self.ask("PUT", "/addons/x.jar", b"PK")[0], 200); self.assertEqual(self.state()["addons"]["files"], ["x.jar"]); self.assertEqual(self.ask("PUT", "/addons/..%2Fx.jar", b"PK")[0], 400); self.assertEqual(self.ask("PUT", "/addons/x.sh", b"PK")[0], 400); self.assertEqual(self.ask("DELETE", "/addons/x.jar", b"")[0], 200); self.assertEqual(self.state()["addons"]["files"], [])
 
