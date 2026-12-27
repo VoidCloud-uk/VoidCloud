@@ -1,0 +1,27 @@
+[Unit]
+Description=VoidCloud
+RequiresMountsFor=/srv/data
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/voidcloud/main.py
+Restart=always
+# main.py reports every 30 seconds that it still answers. Without that for 5 minutes, it is started again.
+WatchdogSec=300
+NotifyAccess=main
+Environment=MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072
+RestartSec=3
+# Root is needed only to manage app services; everything else is locked down.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/data/voidcloud
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

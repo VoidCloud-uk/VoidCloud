@@ -1,0 +1,25 @@
+[Unit]
+Description=VoidCloud network drive (Samba)
+RequiresMountsFor=/srv/data
+After=network.target
+
+[Service]
+Type=exec
+RuntimeDirectory=samba
+ExecStart=/usr/sbin/smbd --foreground --no-process-group --configfile=/etc/voidcloud-extras/smb.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# smbd has to be root to serve files, so keep it away from everything that isn't shared.
+InaccessiblePaths=/etc/voidcloud /srv/data/voidcloud/private /srv/data/voidcloud/apps /srv/data/voidcloud/trash
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+NoNewPrivileges=yes
+OOMScoreAdjust=200
+
+[Install]
+WantedBy=multi-user.target

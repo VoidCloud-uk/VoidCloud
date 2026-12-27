@@ -1,0 +1,51 @@
+[Unit]
+Description=VoidCloud app %i
+RequiresMountsFor=/srv/data
+After=network.target
+# Asleep: VoidCloud starts it when someone opens it.
+ConditionPathExists=!/srv/data/voidcloud/apps/%i/asleep
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=voidapp
+Group=voidapp
+EnvironmentFile=/srv/data/voidcloud/apps/%i/env
+WorkingDirectory=/srv/data/voidcloud/apps/%i/code
+ExecStart=/usr/bin/python3 -I /opt/voidcloud/launch.py
+Restart=on-failure
+# One pool of memory instead of one for each thread: a few MB less for every app.
+Environment=MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072
+RestartSec=3
+# An app sees only its own files on the data disk: code read-only, data writable.
+TemporaryFileSystem=/srv/data
+BindReadOnlyPaths=/srv/data/voidcloud/apps/%i/code
+BindPaths=/srv/data/voidcloud/apps/%i/data
+# The folder of Shared that someone chose for it, if any. It can look, but not change anything.
+BindReadOnlyPaths=-/srv/data/voidcloud/apps/%i/see:/srv/data/files
+InaccessiblePaths=/etc/voidcloud
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# This kernel has no cgroup memory control (MemoryMax does nothing), so limit each process instead.
+LimitDATA=160M
+# Every thread counts with its whole stack against that limit. With the usual 8 MB an app with 20 visitors hit it.
+LimitSTACK=2M
+TasksMax=64
+OOMScoreAdjust=600
+Nice=5
+CPUWeight=50
+
+[Install]
+WantedBy=multi-user.target

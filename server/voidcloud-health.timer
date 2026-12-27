@@ -1,0 +1,10 @@
+[Unit]
+Description=Read drive health every 10 minutes
+
+[Timer]
+OnActiveSec=1
+OnUnitActiveSec=10min
+Unit=voidcloud-helper@smart-all.service
+
+[Install]
+WantedBy=timers.target

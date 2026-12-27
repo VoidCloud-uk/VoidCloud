@@ -1,0 +1,210 @@
+{
+ "versions": [
+  {
+   "version": "2.23.0",
+   "title": "A store of its own",
+   "points": [
+    "Apps come from their own project on GitHub: github.com/VoidCloud-uk/apps",
+    "New apps and new versions show up without an update of VoidCloud",
+    "Installing works from the last copy when the internet is gone"
+   ]
+  },
+  {
+   "version": "2.22.2",
+   "title": "Faster",
+   "points": [
+    "Turning apps on or off no longer freezes the box for 10 to 20 seconds",
+    "Apps keep their page files in your browser, so they open much quicker",
+    "The first click after a while is fast: programs you use are not squeezed any more",
+    "Several apps at once no longer keep the drive busy all the time",
+    "Apps that can sleep do so when memory is really short",
+    "The list of apps loads quicker"
+   ]
+  },
+  {
+   "version": "2.22.0",
+   "title": "Official apps",
+   "points": [
+    "FreshRSS: the news and blogs you follow, for each person",
+    "Kanboard: projects and tasks on a board",
+    "DokuWiki: notes and guides you write together",
+    "ntfy: your box's alerts on your phone, and messages from your own scripts",
+    "All of them use your VoidCloud login, and the store shows who makes each app",
+    "Chat, Budget, Board games, News and Notes left the store. Ones you have keep working"
+   ]
+  },
+  {
+   "version": "2.21.0",
+   "title": "Chat, Budget and Board games",
+   "points": [
+    "Chat: messages, pictures and files between everyone at home",
+    "Budget: where your money goes, with limits, bills that come back, and your bank's file",
+    "Board games: chess, draughts, reversi and four in a row, against each other or the box",
+    "Home shows each person their own messages and turns",
+    "Settings pages stay tidy on wide screens, and Files fits tablets"
+   ]
+  },
+  {
+   "version": "2.20.0",
+   "title": "Files and Home, done properly",
+   "points": [
+    "Look inside Word, Excel, PowerPoint, PDF, e-book, CSV and zip files without downloading them",
+    "Search finds files everywhere while you type",
+    "Files has one clear title, tidy folders and a Kind column, and goes back to where you were",
+    "Recent shows what you opened, not every photo you scrolled past",
+    "Home shows today, the files you last opened, what takes space and when you last backed up",
+    "When one part of Home has trouble, the rest keeps working"
+   ]
+  },
+  {
+   "version": "2.19.0",
+   "title": "The light says more",
+   "points": [
+    "Yellow blinking: updating or restarting, leave the plug in",
+    "Light blue blinking: backing up, leave the USB drive in",
+    "Purple blinking: no network",
+    "Quick green flashes: finished, or safe to unplug the USB drive",
+    "Try each one under System, Light and alerts"
+   ]
+  },
+  {
+   "version": "2.18.1",
+   "title": "Tidier pages",
+   "points": [
+    "Home shows notices in one place, and one next step at a time",
+    "My account is one short list",
+    "System has its graphs and history on their own tab",
+    "Photos and Storage keep rare buttons under the three dots",
+    "Help can be searched"
+   ]
+  },
+  {
+   "version": "2.18.0",
+   "title": "Backups that come back",
+   "points": [
+    "Get files back from your backup drive: look inside it, or put back all that's missing",
+    "People, passwords and settings are copied every day, and you can go back to any of the last copies",
+    "System, Check-up shows what is fine and what could be better",
+    "Looks for Debian updates every day, and installs them at night if you turn that on",
+    "Tests your drive every month",
+    "Tasks in Calendar & Contacts, in step with Reminders on your iPhone",
+    "Apps wait for the programs they need, and start by themselves",
+    "\"What happened\" on the home page is readable again"
+   ]
+  },
+  {
+   "version": "2.17.1",
+   "title": "Fits your phone",
+   "points": [
+    "More room on a phone: smaller top bar, fewer rows of buttons",
+    "Hold a file or a photo to select it, on iPhone too",
+    "Windows slide up from below, and go when you pull them down",
+    "Books fill the whole screen: tap the sides to turn, the middle for the bars, or swipe",
+    "Swipe between months in the calendar",
+    "A phone on its side gets a narrow menu"
+   ]
+  },
+  {
+   "version": "2.17.0",
+   "title": "Safer logins, calendars, books and sync",
+   "points": [
+    "Two-step login with a code from your phone, and a list of where you are logged in",
+    "Calendar & Contacts: in step with iPhone, Android, Mac and Thunderbird",
+    "Books: read EPUB, PDF and comics, on every device from where you stopped",
+    "Phones can back up photos by themselves, over WebDAV with an app password",
+    "NetBird shows its real state, and says when a device can't get in",
+    "After a power cut the clock starts at the right day"
+   ]
+  },
+  {
+   "version": "2.16.2",
+   "title": "Gets past stubborn routers",
+   "points": [
+    "Test it now also tries other ways to ask your router, and keeps the one that works"
+   ]
+  },
+  {
+   "version": "2.16.1",
+   "title": "Find out why the way in doesn't work",
+   "points": [
+    "System, From outside: Test it knocks from the internet and says where it stops"
+   ]
+  },
+  {
+   "version": "2.16.0",
+   "title": "Ports that take care of themselves",
+   "points": [
+    "Apps say which ports they need, and VoidCloud opens them in the firewall and on your router",
+    "They close by themselves when the app stops or is deleted",
+    "The settings page of an app shows its ports, with a switch for the internet",
+    "New in System: open VoidCloud itself from the internet, encrypted. It is off until you turn it on",
+    "Much less text on every page. Press the small i where you want to know more"
+   ]
+  },
+  {
+   "version": "2.15.1",
+   "title": "Friends can join from outside",
+   "points": [
+    "Minecraft opens its port on your router by itself, and keeps it open",
+    "Its page shows the address to give to friends",
+    "One switch in its settings closes the way in again"
+   ]
+  },
+  {
+   "version": "2.15.0",
+   "title": "Fewer, bigger apps",
+   "points": [
+    "Minecraft: your own light server, with players, settings, worlds and copies on one page",
+    "Household: calendar, tasks, lists, chores, money and recipes in one app, with a page for today",
+    "Offline library: all of Wikipedia and many other books, without internet",
+    "Navidrome: your music as a streaming service, also for phone apps",
+    "Twelve small apps left the store. The ones you have keep working until you delete them",
+    "Smoother buttons, tabs and pages, and a tidier System page"
+   ]
+  },
+  {
+   "version": "2.14.0",
+   "title": "Calmer and quicker",
+   "points": [
+    "A new player: films, photos and music use the whole window",
+    "Now playing shows what comes next and the lyrics side by side",
+    "Apps stay awake while there is memory to spare, so they open at once",
+    "A sleeping app starts to wake when you point at it, and the last two you used stay ready",
+    "Home shows your apps first, and one Add button for everything",
+    "System is split into three parts",
+    "Your own apps can read a folder of Shared"
+   ]
+  },
+  {
+   "version": "2.13.0",
+   "title": "Easier updates",
+   "points": [
+    "Updating can work without the root password, if you say yes to that once",
+    "./void update first shows what is new, and stops if there is nothing to send",
+    "Go back to the version before, under System or with ./void back",
+    "Rename many files in one go",
+    "Show only pictures, videos, music or documents, also from all folders below",
+    "Put a saved copy of an app's data back",
+    "Three new apps: Chores, Money and Whiteboard"
+   ]
+  },
+  {
+   "version": "2.12.0",
+   "title": "New Files and Apps pages",
+   "points": [
+    "Files: places, stars, recent files, dragging, right click menus, Undo and making zips",
+    "Apps: icons and colours, a bar that shows who uses the memory, and a proper store",
+    "A page with tabs for each app, and an editor for all files of your own apps"
+   ]
+  },
+  {
+   "version": "2.11.0",
+   "title": "A sturdier box",
+   "points": [
+    "Big uploads carry on after a lost connection",
+    "Problems are written down in one place, with a report you can copy",
+    "Your own projects start more easily, with the packages they need"
+   ]
+  }
+ ]
+}

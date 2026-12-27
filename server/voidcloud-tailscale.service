@@ -1,0 +1,29 @@
+[Unit]
+Description=VoidCloud Tailscale
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Everything runs inside the program itself, so it needs no rights on the box: no network card of its own, no firewall
+# rules, no root. Connections to this box's Tailscale address arrive at the same port here.
+ExecStart=/opt/voidcloud-extras/tailscale/tailscaled --tun=userspace-networking --statedir=/var/lib/voidcloud-tailscale --state=/var/lib/voidcloud-tailscale/tailscaled.state --socket=/run/voidcloud-tailscale/sock --port=41641 --no-logs-no-support
+# Go keeps freed memory for later. This box has none to spare.
+Environment=GOMEMLIMIT=48MiB GOGC=40 GODEBUG=madvdontneed=1
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+StateDirectory=voidcloud-tailscale
+RuntimeDirectory=voidcloud-tailscale
+InaccessiblePaths=/srv/data /etc/voidcloud /etc/voidcloud-extras
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+OOMScoreAdjust=500
+Nice=2
+
+[Install]
+WantedBy=multi-user.target

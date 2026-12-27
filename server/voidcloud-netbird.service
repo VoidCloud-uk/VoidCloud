@@ -1,0 +1,28 @@
+[Unit]
+Description=VoidCloud NetBird
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Like voidcloud-tailscale.service: all inside the program, without rights on the box.
+EnvironmentFile=/etc/voidcloud-extras/netbird.env
+Environment=NB_USE_NETSTACK_MODE=true NB_ENABLE_NETSTACK_LOCAL_FORWARDING=true NB_SOCKS5_LISTENER_PORT=41080 NB_STATE_DIR=/var/lib/voidcloud-netbird HOME=/var/lib/voidcloud-netbird
+ExecStart=/opt/voidcloud-extras/netbird/netbird up --foreground-mode --no-browser --config /var/lib/voidcloud-netbird/config.json --log-file console --disable-dns
+Environment=GOMEMLIMIT=48MiB GOGC=40 GODEBUG=madvdontneed=1
+Restart=on-failure
+RestartSec=20
+DynamicUser=yes
+StateDirectory=voidcloud-netbird
+InaccessiblePaths=/srv/data /etc/voidcloud /etc/voidcloud-extras
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+OOMScoreAdjust=500
+Nice=2
+
+[Install]
+WantedBy=multi-user.target

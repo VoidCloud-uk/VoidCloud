@@ -1,0 +1,40 @@
+[Unit]
+Description=VoidCloud TV streaming (MiniDLNA)
+RequiresMountsFor=/srv/data
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=voidmedia
+Group=voidmedia
+ExecStart=/usr/sbin/minidlnad -S -f /etc/voidcloud-extras/minidlna.conf -P /run/voidcloud-tv/pid
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=voidcloud-tv
+StateDirectory=voidcloud-tv
+# It can read two folders of your files and change nothing.
+BindReadOnlyPaths=-/srv/data/voidcloud/files/Media:/srv/data/tv/Media -/srv/data/voidcloud/files/Downloads:/srv/data/tv/Downloads
+StateDirectoryMode=0700
+TemporaryFileSystem=/srv/data
+InaccessiblePaths=/etc/voidcloud
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+OOMScoreAdjust=500
+Nice=10
+CPUWeight=40
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=VoidCloud job %i
+RequiresMountsFor=/srv/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/voidcloud/helper.py %i

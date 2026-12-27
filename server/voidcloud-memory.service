@@ -1,0 +1,11 @@
+[Unit]
+Description=VoidCloud compressed memory
+Before=voidcloud.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /opt/voidcloud/memory.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,45 @@
+[Unit]
+Description=VoidCloud torrents (Transmission)
+RequiresMountsFor=/srv/data
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=voidmedia
+Group=voidmedia
+UMask=0022
+ExecStartPre=+/usr/bin/install -d -o voidmedia -g voidmedia -m 755 /srv/data/voidcloud/files/Downloads
+ExecStart=/usr/bin/transmission-daemon --foreground --config-dir /var/lib/voidcloud-torrents
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+StateDirectory=voidcloud-torrents
+# It sees one folder of your files: Shared/Downloads.
+BindPaths=/srv/data/voidcloud/files/Downloads:/srv/data/downloads
+LimitDATA=160M
+# Every tracker is looked up in its own thread. With the usual 8 MB for each, a torrent with 20 trackers hit the limit above.
+LimitSTACK=1M
+StateDirectoryMode=0700
+TemporaryFileSystem=/srv/data
+InaccessiblePaths=/etc/voidcloud
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+OOMScoreAdjust=500
+Nice=10
+CPUWeight=40
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

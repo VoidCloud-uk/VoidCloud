@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VoidCloud</title>
+<link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/app.webmanifest">
+<meta name="theme-color" content="#0d0e11"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="VoidCloud">
+<script src="/theme.js"></script>
+<link rel="modulepreload" href="/app.js"><link rel="modulepreload" href="/ui.js"><link rel="modulepreload" href="/icons.js"><link rel="modulepreload" href="/palette.js"><link rel="modulepreload" href="/frames.js"><link rel="modulepreload" href="/player.js"><link rel="modulepreload" href="/uploads.js"><link rel="modulepreload" href="/pages/overview.js">
+<link rel="stylesheet" href="/style.css">
+<body>
+<form id="login" hidden>
+  <img class="logo" src="/icon-192.png" alt="">
+  <h1>VoidCloud</h1>
+  <p id="logintext" class="dim" hidden></p>
+  <div id="fields">
+    <label for="name">Name</label>
+    <input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, numbers and -, starting with a letter" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <div id="second" hidden><label for="code">Code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="14"><p class="dim small">Lost your phone? Type one of your spare codes.</p></div>
+    <button id="enter" class="main">Log in</button>
+  </div>
+</form>
+<div id="shell" hidden>
+  <aside>
+    <strong><img class="logo" src="/icon-192.png" alt="">VoidCloud</strong>
+    <button id="find" type="button"><span>Search</span> <kbd id="keys"></kbd></button>
+    <nav id="menu" aria-label="Pages"></nav>
+    <div id="running" hidden></div>
+    <div id="me"><span id="who"></span><button id="logout" class="link">Log out</button></div>
+  </aside>
+  <main id="view" tabindex="-1"></main>
+  <div id="frames" hidden></div>
+</div>
+<div id="note" role="status" hidden></div>
+<dialog id="ask"><form id="askform"><p id="asktext"></p><input id="askinput" aria-labelledby="asktext"><div class="row end"><button type="button" id="askno">Cancel</button><button id="askok" class="main"></button></div></form></dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

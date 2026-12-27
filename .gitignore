@@ -1,0 +1,9 @@
+.voidcloud.json
+.voidcloud-key
+.voidcloud-key.pub
+__pycache__/
+.DS_Store
+# Projects of their own, if you keep them in here
+/apps/
+/installer/
+/case/

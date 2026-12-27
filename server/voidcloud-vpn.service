@@ -1,0 +1,20 @@
+[Unit]
+Description=VoidCloud VPN (WireGuard)
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/ip link delete voidvpn
+ExecStart=/usr/sbin/ip link add voidvpn type wireguard
+ExecStart=/usr/bin/wg setconf voidvpn /etc/voidcloud-extras/vpn.conf
+ExecStart=/usr/sbin/ip address add 10.77.0.1/24 dev voidvpn
+ExecStart=/usr/sbin/ip link set voidvpn mtu 1420 up
+ExecStart=/bin/sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
+ExecReload=/usr/bin/wg syncconf voidvpn /etc/voidcloud-extras/vpn.conf
+ExecStop=/bin/sh -c 'echo 0 > /proc/sys/net/ipv4/ip_forward'
+ExecStop=/usr/sbin/ip link delete voidvpn
+
+[Install]
+WantedBy=multi-user.target

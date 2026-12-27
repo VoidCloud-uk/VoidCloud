@@ -1,0 +1,39 @@
+[Unit]
+Description=VoidCloud ad blocker (DNS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -I -u /opt/voidcloud/blocker.py
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+Environment=MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072
+StateDirectory=voidcloud-adblock
+RuntimeDirectory=voidcloud-adblock
+RuntimeDirectoryMode=0700
+StateDirectoryMode=0700
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+InaccessiblePaths=/etc/voidcloud /srv/data
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitDATA=120M
+LimitSTACK=1M
+# Without it nobody at home could open a web page, so it is the last to go when memory runs out.
+OOMScoreAdjust=-200
+
+[Install]
+WantedBy=multi-user.target
