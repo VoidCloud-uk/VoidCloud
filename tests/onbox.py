@@ -65,8 +65,12 @@ def app(name, words, wait=60):
         """The way a person gets in: VoidCloud hands out a ticket, and the door gives a cookie for it."""
         e = ask("POST", f"/apps/{name}/enter", {}, me)[1]
         with tempfile.TemporaryDirectory() as t: return sh(f"curl -siL --max-time 20 -A Mozilla/5.0 -H 'Accept: text/html' -c {t}/jar -b {t}/jar 'http://127.0.0.1:{e['port']}{e['path']}'").stdout
-    ok(f"{name}: opens for someone who is logged in", until(lambda: any(w in page().lower() for w in words), wait), page()[-1500:] + sh(f"journalctl -u voidapp@{name} -n 30 --no-pager -o cat").stdout)
-    r = sh(f"curl -s --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower(); ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
+    waits = lambda p: "/kit/app.js" in p and name not in (*GAMES, "linux", "zigbee") and name in BIG  # our own page, which is there until the program itself answers
+    ok(f"{name}: opens for someone who is logged in", until(lambda: (lambda p: any(w in p for w in words) and not waits(p))(page().lower()), max(wait, BIG.get(name, (0, 0, 0))[2])), page()[-1500:] + sh(f"journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout)
+    if name == "zigbee": ok("zigbee: it has all its parts and waits for a stick", until(lambda: inside(name, "GET", "/state").get("doing") == "usb", 300), inside(name, "GET", "/state"))
+    r = sh(f"curl -sL --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower()
+    if name == "jellyfin": ok("jellyfin: a stranger gets no key", "jellyfin" in r and "accesstoken" not in r, r[:800])  # TVs have to reach it, and log in to Jellyfin itself
+    else: ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
     if name in GAMES: play(name)
     if name == "linux": machine(name)
     x = sh(f"setpriv --reuid=65534 --regid=65534 --clear-groups curl -s --max-time 4 http://127.0.0.1:{a['port'] + 10000}/"); ok(f"{name}: no way around the door", x.returncode != 0, x.stdout[:300])
