@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
-      - run: git clone -q --depth 1 https://github.com/VoidCloud-uk/apps
+      - run: git clone -q --depth 1 -b next https://github.com/VoidCloud-uk/apps  # the apps that are coming: boxes get them from main
       - run: sh tests/run.sh > log 2>&1 || { cat log; echo "::error::$(grep -aE '^(FAIL|ERROR|[A-Za-z]*Error)' log | head -30 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
   install:
     strategy:
