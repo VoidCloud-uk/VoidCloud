@@ -93,6 +93,8 @@ class Linux:
         if t == "mqtt": return os.path.exists("/usr/sbin/mosquitto")
         if t == "media": return any(Path("/usr/lib").glob("*/libicuuc.so.*")) and any(Path("/usr/lib").glob("*/libfontconfig.so.1"))
         if t == "git": return bool(shutil.which("git"))
+        if t == "steam": return os.path.exists("/usr/lib32/libgcc_s.so.1") and any(Path("/usr/lib").glob("*/libpulse.so.0"))
+        if t == "qemu": return bool(shutil.which("qemu-img")) and bool(shutil.which("qemu-system-x86_64" if os.uname().machine == "x86_64" else "qemu-system-aarch64"))
         return bool(shutil.which({"node": "node", "kiwix": "kiwix-serve"}[t])) if t in ("node", "kiwix") else any(Path(p).is_dir() for p in ("/usr/lib/python3/dist-packages/pip", "/usr/local/lib/python3/dist-packages/pip"))
     def app_start(self, n):
         self.ctl("reset-failed", f"voidapp@{n}", check=False)

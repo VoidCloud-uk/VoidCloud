@@ -13,7 +13,7 @@ remove)
 	fi
 	for u in $(systemctl list-units --all --plain --no-legend 'voidapp@*' 'voidcloud*' | cut -d' ' -f1); do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
 	for u in $(systemctl list-unit-files --no-legend 'voidapp@*' 'voidcloud*' | cut -d' ' -f1); do systemctl disable "$u" >/dev/null 2>&1 || true; done
-	rm -rf /etc/systemd/system/voidapp@.service /etc/systemd/system/voidapp@.service.d /etc/systemd/system/voidcloud.service /etc/systemd/system/voidcloud-*.service /etc/systemd/system/voidcloud-*.service.d /etc/systemd/system/voidcloud-*.timer /etc/systemd/system/voidcloud-*@.service
+	rm -rf /etc/systemd/system/nftables.service.d/voidcloud.conf /etc/systemd/system/voidapp@.service /etc/systemd/system/voidapp@.service.d /etc/systemd/system/voidcloud.service /etc/systemd/system/voidcloud-*.service /etc/systemd/system/voidcloud-*.service.d /etc/systemd/system/voidcloud-*.timer /etc/systemd/system/voidcloud-*@.service
 	systemctl daemon-reload
 	for t in "inet voidcloud" "inet voidgate" "ip voidvpn"; do nft delete table $t 2>/dev/null || true; done
 	rm -rf /opt/voidcloud /opt/voidcloud.old /opt/voidcloud-extras /etc/voidcloud /etc/voidcloud-extras /usr/local/bin/voidcloud

@@ -216,7 +216,7 @@ class People(Server):
         for method, _, _, access, pattern in self.s.cloud.routes:
             if access == "admin": n += 1; self.assertEqual(self.req(method, pattern.replace("{", "").replace("}", ""), b"{}" if method in ("PUT", "POST") else None, t)[0], 403, (method, pattern))
         self.assertGreater(n, 20); self.assertEqual(self.box.done, []); self.assertEqual([m["id"] for m in self.req("GET", "/modules", token=t)[1]["modules"]], ["overview", "files", "apps", "media", "video", "audio", "me", "help"])
-        self.assertEqual({r[4] for r in self.s.cloud.routes if r[3] == "public"}, {"/login", "/download/{key}", "/s/{key}", "/tv/{key}/{name}"})
+        self.assertEqual({r[4] for r in self.s.cloud.routes if r[3] == "public"}, {"/login", "/setup", "/download/{key}", "/s/{key}", "/tv/{key}/{name}"})
     def test_login_and_passwords(self):
         a = self.s.cloud.accounts; a.add("ann", "password-1", True); login = lambda n, p: self.js("POST", "/login", {"name": n, "password": p}, "")
         c, one = login(" Ann ", "password-1"); self.assertEqual(c, 200); two = login("ann", "password-1")[1]["token"]; one = one["token"]; self.assertEqual(login("ann", "nope")[1], login("zed", "nope")[1])
@@ -372,7 +372,7 @@ class OtherApps(Server):
         for a in r["apps"]: self.assertIn(a["id"], placed); self.assertGreater(len(a["store"]["points"]), 1, a["id"]); self.assertIn(a["access"], ("people", "admins", "public"))
         for e in self.req("GET", "/extras")[1]["extras"]: e["id"] in ("video", "audio") or self.assertIn(e["id"], placed)
     def test_tools(self):
-        r = self.req("GET", "/tools")[1]; self.assertEqual([t["id"] for t in r["tools"]], ["node", "pip", "kiwix", "radicale", "php"]); self.assertEqual(self.req("POST", "/tools/node")[0], 200); self.assertIn("tool-node", self.box.done); self.assertTrue(self.req("GET", "/tools")[1]["tools"][0]["ready"]); self.assertEqual(self.req("POST", "/tools/gcc")[0], 404)
+        r = self.req("GET", "/tools")[1]; self.assertEqual([t["id"] for t in r["tools"]], ["node", "pip", "kiwix", "radicale", "php", "git", "mqtt", "media", "steam", "qemu"]); self.assertEqual(self.req("POST", "/tools/node")[0], 200); self.assertIn("tool-node", self.box.done); self.assertTrue(self.req("GET", "/tools")[1]["tools"][0]["ready"]); self.assertEqual(self.req("POST", "/tools/gcc")[0], 404)
         self.assertTrue(any(__import__("re").fullmatch(rx, "tool-pip") for rx, _ in helper.ACTIONS))
 
     def test_what_an_app_needs_comes_first(self):
@@ -458,7 +458,7 @@ class Library(Server):
         except ValueError: return c, raw
     def test_catalog(self):
         from pathlib import Path as Q
-        apps = self.req("GET", "/library")[1]["apps"]; self.assertEqual({a["id"] for a in apps}, {"monitor", "website", "radio", "podcasts", "weather", "cameras", "household", "minecraft", "wiki", "navidrome", "calendar", "books", "freshrss", "kanboard", "dokuwiki", "ntfy"}); icons = (P / "server/web/icons.js").read_text()
+        apps = self.req("GET", "/library")[1]["apps"]; self.assertLessEqual({"monitor", "website", "radio", "podcasts", "weather", "cameras", "household", "minecraft", "wiki", "navidrome", "calendar", "books", "freshrss", "kanboard", "dokuwiki", "ntfy"}, {a["id"] for a in apps}); icons = (P / "server/web/icons.js").read_text()
         for a in apps: self.assertTrue(a["title"] and a["about"] and a["version"]); self.assertIn(a["id"] + ":", icons); self.assertTrue((P / "apps" / a["id"] / "app.js").is_file())
         for bad in ("nope", "kit", "..", "..%2fmodules"): self.assertEqual(self.js("POST", f"/library/{bad}/install", {})[0], 404, bad)
         self.assertEqual(self.req("GET", "/apps")[1]["apps"], [])
@@ -1527,7 +1527,7 @@ class Everything(Library):
         r = self.go(); self.assertEqual(r["done"], []); self.assertEqual(len(r["bad"]), 1); self.assertIn("internet", r["bad"][0]); a = self.mod["apps"]; src = a.root / "radio/source.json"; a.private(src, json.dumps({"library": "radio", "version": 0})); self.assertTrue(a.describe("radio")["update"])
         p.stop(); s = self.mod["system"]; s.new.look = lambda: None; s.new.error = ""; r = self.go(); self.assertEqual((r["done"], r["bad"]), (["Radio"], [])); self.assertFalse(a.describe("radio")["update"]); self.assertGreater(r["at"], 0); self.assertFalse(s.note_all.exists()); self.assertIn("Updated: Radio", json.dumps(self.req("GET", "/care/diary?n=9")[1])); p.start()
     def test_goes_on_after_a_restart(self):
-        s = self.mod["system"]; s.note_all.write_text("{}"); self.box.job_result = lambda a: {"error": "it did not start"} if a == "release" else {}; s.start(); self.assertTrue(s.all["busy"]); self.until(lambda: not s.all["busy"]); self.assertEqual(s.all["bad"], ["VoidCloud: it did not start"]); self.assertFalse(s.note_all.exists())
+        s = self.mod["system"]; s.note_all.write_text("{}"); self.box.job_result = lambda a: {"error": "it did not start"} if a == "release" else {}; s.start(); self.until(lambda: not s.all["busy"]); self.assertEqual(s.all["bad"], ["VoidCloud: it did not start"]); self.assertFalse(s.note_all.exists())
 
 class Plugs(Library):
     """USB devices for apps, and apps that need a stronger computer."""

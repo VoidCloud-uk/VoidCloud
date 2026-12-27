@@ -362,9 +362,9 @@ def extra_on(extra):
     run("systemctl", "reset-failed", unit, ok=False); run("systemctl", "enable", "--no-reload", unit); run("systemctl", "restart", unit); time.sleep(4)
     if run("systemctl", "is-active", unit, ok=False).strip() != "active": run("systemctl", "disable", "--no-reload", "--now", unit, ok=False); raise Fail("it was installed but did not start. The log below shows why")
     firewall(extra, True); return {"message": "Ready"}
-TOOLS = {"node": ["nodejs"], "pip": ["python3-pip"], "kiwix": ["kiwix-tools"], "openssl": ["openssl"], "git": ["git"], "mqtt": ["mosquitto"], "media": ["libfontconfig1", "fonts-dejavu-core"], "radicale": ["python3-radicale"], "php": ["php-cli", "php-sqlite3", "php-xml", "php-mbstring", "php-curl", "php-gd", "php-intl", "php-zip", "php-gmp"]}  # what some apps need, see modules/apps.py
+TOOLS = {"node": ["nodejs"], "pip": ["python3-pip"], "kiwix": ["kiwix-tools"], "openssl": ["openssl"], "git": ["git"], "mqtt": ["mosquitto"], "media": ["libfontconfig1", "fonts-dejavu-core"], "steam": ["lib32gcc-s1", "libatomic1", "libpulse0"], "qemu": ["qemu-utils"] + (["qemu-system-x86"] if os.uname().machine == "x86_64" else ["qemu-system-arm", "qemu-efi-aarch64"]), "radicale": ["python3-radicale"], "php": ["php-cli", "php-sqlite3", "php-xml", "php-mbstring", "php-curl", "php-gd", "php-intl", "php-zip", "php-gmp"]}  # what some apps need, see modules/apps.py
 def tool(name):
-    if shutil.disk_usage("/").free < 400 << 20: raise Fail("there is too little room on the system disk")
+    if shutil.disk_usage("/").free < (1200 if name == "qemu" else 400) << 20: raise Fail("there is too little room on the system disk")
     need = list(TOOLS[name])
     apt("update")
     if name == "mqtt": run("systemctl", "mask", "mosquitto", ok=False)  # Debian would start one that is open to everyone. The app runs its own
@@ -382,6 +382,12 @@ def usb_for(name):
         except KeyError: pass
     for d in have:
         if d["raw"]: os.chown(d["raw"], -1, grp.getgrnam("voidapp").gr_gid); os.chmod(d["raw"], 0o664)
+    try: machines = bool(json.loads((DATA / f"apps/{name}/source.json").read_text()).get("library")) and json.loads((DATA / f"apps/{name}/code/voidcloud.json").read_text()).get("kvm") is True
+    except (OSError, ValueError, AttributeError): machines = False
+    if machines and os.path.exists("/dev/kvm"):  # the processor's help for virtual machines, only for a ready-made app that asks for it
+        paths.append("/dev/kvm")
+        try: groups.append(grp.getgrgid(os.stat("/dev/kvm").st_gid).gr_name)
+        except KeyError: pass
     new = usb.unit(paths, groups) if paths else ""; old = at.read_text() if at.exists() else ""
     if new != old:
         if new: at.parent.mkdir(exist_ok=True); at.write_text(new)

@@ -10,7 +10,8 @@ def ask(method, path, body=None, token=TOKEN, base="http://127.0.0.1", timeout=1
         with urllib.request.urlopen(r, timeout=timeout) as x: raw = x.read(); return x.status, json.loads(raw) if x.headers.get_content_type() == "application/json" else raw
     except urllib.error.HTTPError as e: return e.code, e.read()
 def sh(cmd, **k): return subprocess.run(cmd, shell=True, capture_output=True, text=True, **k)
-def ok(name, good, more=""):
+def ok(name, good, *more):
+    more = "\n".join(map(str, more))
     print(f"{int(time.time() - began):4}s  {'ok   ' if good else 'FAIL '} {name}", flush=True)
     if not good:
         bad.append(name); log = sh("journalctl -n 60 --no-pager -o cat | grep -viE 'reload|getty|runlevel|binfmt'").stdout; print(more, "\n", log); print(f"::error::{name}: {str(more)[-900:]} | {log[-900:]}".replace("\n", "%0A"), flush=True)
@@ -33,8 +34,28 @@ ok("a stranger gets nothing", ask("GET", "/system", token="")[0] == 401)
 rules = sh("nft list ruleset").stdout; ok("the firewall", "table inet voidcloud" in rules and "voidcloud gate" in rules, rules)
 c, d = ask("PUT", "/files?path=mine/hello.txt", {"hello": "there"}, me); ok("a file goes in", c == 200, d); c, d = ask("GET", "/files?path=mine", token=me); ok("and is there", c == 200 and "hello.txt" in json.dumps(d), d)
 
-BIG = {"jellyfin": ("jellyfin", ("jellyfin",), 400), "gitea": ("gitea", ("gitea",), 400), "code": ("code", ("vscode", "code-server"), 400), "stirling": ("stirling", ("stirling",), 500), "nodered": ("nodered", ("node-red",), 500), "octoprint": ("octoprint", ("octoprint",), 500), "zigbee": ("zigbee", ("zigbee",), 300)}
+BIG = {"jellyfin": ("jellyfin", ("jellyfin",), 400), "gitea": ("gitea", ("gitea",), 400), "code": ("code", ("vscode", "code-server"), 400), "stirling": ("stirling", ("stirling",), 500), "nodered": ("nodered", ("node-red",), 500), "octoprint": ("octoprint", ("octoprint",), 500), "zigbee": ("zigbee", ("zigbee",), 300),
+       **{g: (g, ("<title>",), 60) for g in ("paper", "terraria", "factorio", "valheim", "palworld")}, "terminal": ("terminal", ("ttyd", "<title>terminal"), 60), "linux": ("linux", ("<title>linux",), 60)}
+GAMES = {"paper": 420, "terraria": 420, "factorio": 300, "valheim": 700, "palworld": 900}
+def inside(name, method, path, body=None):
+    """What a person does on the page of an app."""
+    e = ask("POST", f"/apps/{name}/enter", {}, me)[1]
+    with tempfile.TemporaryDirectory() as t:
+        sh(f"curl -sL -o /dev/null -c {t}/jar -b {t}/jar 'http://127.0.0.1:{e['port']}{e['path']}'"); r = sh(f"curl -s --max-time 60 -X {method} -H 'X-App: 1' -b {t}/jar " + (f"-d '{json.dumps(body)}' " if body is not None else "") + f"'http://127.0.0.1:{e['port']}{path}'").stdout
+    try: return json.loads(r)
+    except ValueError: return {"answer": r[:600]}
+def play(name):
+    """The game itself: gets its program, makes a world, lets people in, and goes off again without losing anything."""
+    s = inside(name, "GET", "/state"); s.get("state") == "agree" and inside(name, "POST", "/agree", {}); now = lambda: inside(name, "GET", "/state")
+    s = until(lambda: next((x for x in [now()] if x.get("state") in ("on", "bad")), None), GAMES[name]) or now(); says = lambda: "\n".join(inside(name, "GET", "/messages").get("lines", [])[-40:])
+    if not ok(f"{name}: people can play", s.get("state") == "on", {**s, "fields": 0} if s else s, says()): return
+    inside(name, "POST", "/copies", {}); s = now(); ok(f"{name}: a copy of the world", len(s.get("copies", [])) == 1 and s["copies"][0]["size"] > 1000, s.get("copies"), says()); ok(f"{name}: it comes back after that", until(lambda: now().get("state") == "on", GAMES[name] // 2), says())
+def machine(name):
+    r = inside(name, "POST", "/systems", {"name": "test", "system": "debian", "memory": 1024, "cores": 2, "disk": 10, "key": ""}); log = lambda: sh("cat /srv/data/voidcloud/apps/linux/data/systems/test/console.log").stdout
+    print("      with the processor's help:", inside(name, "GET", "/state").get("fast")); ok("linux: a system starts and is ready", until(lambda: "this system is ready" in log(), 700), r, inside(name, "GET", "/state"), log()[-1500:]); ok("linux: its terminal is logged in", until(lambda: "root@test" in log(), 60), log()[-600:])
+    r = inside(name, "GET", "/screen/?arg=test"); ok("linux: its screen opens", "<html" in str(r).lower() or "<!doctype" in str(r).lower(), r); inside(name, "POST", "/systems/test/power", {"on": False}); ok("linux: it turns off properly", until(lambda: "Power down" in log() or "powered off" in log().lower(), 90), log()[-600:])
 def app(name, words, wait=60):
+    if name in BIG and not next((a["fits"] for a in shelf["apps"] if a["id"] == name), True): print(f"      {name} is not for this processor"); return
     c, d = ask("POST", f"/library/{name}/install", {"name": name}, me, timeout=400); 
     if not ok(f"{name}: installed", c == 200, d): return
     def there(): a = next(a for a in ask("GET", "/apps")[1]["apps"] if a["name"] == name); return a if a["state"] == "running" else None
@@ -46,6 +67,8 @@ def app(name, words, wait=60):
         with tempfile.TemporaryDirectory() as t: return sh(f"curl -siL --max-time 20 -A Mozilla/5.0 -H 'Accept: text/html' -c {t}/jar -b {t}/jar 'http://127.0.0.1:{e['port']}{e['path']}'").stdout
     ok(f"{name}: opens for someone who is logged in", until(lambda: any(w in page().lower() for w in words), wait), page()[-1500:] + sh(f"journalctl -u voidapp@{name} -n 30 --no-pager -o cat").stdout)
     r = sh(f"curl -s --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower(); ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
+    if name in GAMES: play(name)
+    if name == "linux": machine(name)
     x = sh(f"setpriv --reuid=65534 --regid=65534 --clear-groups curl -s --max-time 4 http://127.0.0.1:{a['port'] + 10000}/"); ok(f"{name}: no way around the door", x.returncode != 0, x.stdout[:300])
 shelf = ask("GET", "/library")[1]; ok("the store is filled from GitHub", len(shelf["apps"]) > 10 and not shelf["error"], shelf.get("error")); print("      not for this computer:", [a["id"] for a in shelf["apps"] if not a["fits"]])
 together = concurrent.futures.ThreadPoolExecutor(8); jobs = []
@@ -76,7 +99,7 @@ with tempfile.TemporaryDirectory(dir="/var/tmp") as t:
     sick = pathlib.Path(t) / "sick"; shutil.copytree(SRC, sick); (sick / "core.py").write_text("this is not Python\n"); r = sh("sh install.sh", cwd=sick, timeout=600)
     ok("a broken version is refused, and the one before comes back", r.returncode != 0 and up() and "previous version is running again" in r.stderr, r.stdout + r.stderr)
 r = sh("sh /opt/voidcloud/install.sh back" if pathlib.Path("/opt/voidcloud.old").is_dir() else "true", timeout=300); ok("going back", r.returncode == 0 and up(), r.stdout + r.stderr)
-r = sh("systemctl restart nftables; sleep 2; nft list ruleset"); ok("the firewall survives a restart of Debian's own", "table inet voidcloud" in r.stdout or "could not be found" in r.stderr, r.stdout + r.stderr)
+r = sh("systemctl restart nftables; sleep 2; nft list ruleset"); ok("the firewall survives a restart of Debian's own", "table inet voidcloud" in r.stdout and "voidcloud gate" in r.stdout, r.stdout + r.stderr); sh("systemctl reload nftables; sleep 1"); ok("and its reload", "voidcloud gate" in sh("nft list ruleset").stdout)
 r = sh("voidcloud link"); ok("voidcloud link", TOKEN in r.stdout, r.stderr)
 r = sh("voidcloud remove --yes"); left = sh("systemctl list-units --all --plain --no-legend 'voidcloud*' 'voidapp@*' | grep -w active; ls -d /opt/voidcloud* /etc/voidcloud* /etc/systemd/system/void* 2>/dev/null").stdout.strip()
 ok("taking it off again", r.returncode == 0 and not left and "voidcloud" not in sh("nft list ruleset").stdout, r.stdout + r.stderr + left); ok("the files stay", any(pathlib.Path("/srv/data/voidcloud").rglob("hello.txt")))

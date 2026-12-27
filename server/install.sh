@@ -79,6 +79,8 @@ if [ -n "$MYCLOUD" ]; then mycloud_rules
 else
 	[ -f /etc/voidcloud/firewall.nft ] || install -m 600 firewall.nft /etc/voidcloud/firewall.nft
 	nft -f /etc/voidcloud/firewall.nft
+	mkdir -p /etc/systemd/system/nftables.service.d  # Debian's own firewall service throws out all rules when it starts, also ours
+	printf '# Written by VoidCloud: its rules come back after these\n[Service]\nExecStartPost=-/usr/sbin/nft -f /etc/voidcloud/firewall.nft\nExecReload=-/usr/sbin/nft -f /etc/voidcloud/firewall.nft\n' > /etc/systemd/system/nftables.service.d/voidcloud.conf
 	if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then  # it would keep everyone out
 		for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do ufw allow from $n to any port 80,9001:9099 proto tcp comment VoidCloud >&2; ufw allow from $n to any port 5353 proto udp comment VoidCloud >&2; done
 		echo "Your firewall ufw now lets your home network reach VoidCloud. For the network drive, open port 445 there yourself." >&2

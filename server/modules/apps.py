@@ -11,7 +11,7 @@ from gate import ENTER, INNER, Door, Gate, Passes
 MAX_UPLOAD, MAX_UNPACKED, MAX_FILES = 256 << 20, 1 << 30, 40000
 PORTS, NAME = [p for p in range(9001, 9100) if p != 9091], re.compile(r"[a-z][a-z0-9-]{0,31}")
 KEY, RESERVED = re.compile(r"[A-Z][A-Z0-9_]{0,31}"), {"PORT", "DATA_DIR", "PATH", "HOME", "VOIDCLOUD_KEY", "VOIDCLOUD_START", "VOIDCLOUD_SHIM", "VOIDCLOUD_PACKAGES", "SHARED_DIR", "USB_DEVICE", "USB_DEVICES"}
-TOOLS = {"node": ("Node.js", "For apps written in JavaScript that run on the box."), "pip": ("Python packages", "Gets the packages an app lists in its requirements.txt."), "kiwix": ("Kiwix", "Shows the books of the offline library."), "radicale": ("Radicale", "Keeps calendars and contacts in step with phones."), "php": ("PHP", "Runs FreshRSS, Kanboard and DokuWiki."), "git": ("Git", "Keeps the history of code."), "mqtt": ("Mosquitto", "Passes messages between smart home devices."), "media": ("Fonts and languages", "What Jellyfin needs from Debian.")}
+TOOLS = {"node": ("Node.js", "For apps written in JavaScript that run on the box."), "pip": ("Python packages", "Gets the packages an app lists in its requirements.txt."), "kiwix": ("Kiwix", "Shows the books of the offline library."), "radicale": ("Radicale", "Keeps calendars and contacts in step with phones."), "php": ("PHP", "Runs FreshRSS, Kanboard and DokuWiki."), "git": ("Git", "Keeps the history of code."), "mqtt": ("Mosquitto", "Passes messages between smart home devices."), "media": ("Fonts and languages", "What Jellyfin needs from Debian."), "steam": ("Steam's libraries", "Game servers that come from Steam need these."), "qemu": ("Virtual machines", "QEMU, which runs whole systems inside this one.")}
 PACKAGE = re.compile(r"[A-Za-z0-9][\w.-]{0,80}(\[[\w,-]{1,40}\])?((==|>=|<=|~=|<|>|!=)[\w.*]{1,20}(,(==|>=|<=|~=|<|>|!=)[\w.*]{1,20})*)?")
 CALLED = {"PIL": "pillow", "cv2": "opencv-python-headless", "yaml": "PyYAML", "bs4": "beautifulsoup4", "dotenv": "python-dotenv", "serial": "pyserial", "telegram": "python-telegram-bot", "discord": "discord.py", "dateutil": "python-dateutil", "Crypto": "pycryptodome", "websocket": "websocket-client", "nacl": "pynacl", "jwt": "PyJWT", "zmq": "pyzmq", "usb": "pyusb", "git": "GitPython", "sklearn": "scikit-learn", "magic": "python-magic", "socketio": "python-socketio", "paho": "paho-mqtt"}  # packages with another name than the one in the code
 NEVER = {"node_modules/.cache", ".git", "__pycache__", ".venv", "venv", ".DS_Store", "__MACOSX"}  # not needed to run anything
@@ -336,7 +336,7 @@ class Apps(Module):
             if isinstance(f, dict) and isinstance(f.get("key"), str) and KEY.fullmatch(f["key"]) and f["key"] not in RESERVED:
                 fields.append({"key": f["key"], "label": text(f.get("label"), 80) or f["key"], "help": text(f.get("help"), 300), "type": f["type"] if f.get("type") in ("password", "number") else "text", "default": str(f.get("default", ""))[:500], "required": f.get("required") is True})
         pc = d["computer"] if isinstance(d.get("computer"), dict) else {}; want = {k: pc[k] for k in ("memory", "cores") if type(pc.get(k)) is int}
-        return {"computer": want, "weak": self.weak(want), "usb": d["usb"] if d.get("usb") in usb.WORDS else "", "title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60), "fits": not isinstance(d.get("machines"), list) or self.box.machine() in d["machines"]}
+        return {"computer": want, "weak": self.weak(want), "usb": d["usb"] if d.get("usb") in usb.WORDS else "", "title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "kvm": d.get("kvm") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60), "fits": not isinstance(d.get("machines"), list) or self.box.machine() in d["machines"]}
     def weak(self, want):
         """What this computer is missing for an app, or nothing. A few percent of the memory always belong to the system."""
         have = self.power
@@ -699,7 +699,7 @@ class Apps(Module):
     @route("DELETE", "/apps/{name}")
     def delete(self, req, n):
         app = self.need(n)
-        with self.lock: title = self.shown(n) or n; self.turn_off(n); self.gate.release(n); self.rules.pop(n, None); had = self.usb_ids(n); shutil.rmtree(app); had and self.box.job("usb-" + n); self.plugs.pop(n, None)
+        with self.lock: title = self.shown(n) or n; self.turn_off(n); self.gate.release(n); self.rules.pop(n, None); had = self.usb_ids(n) or self.about(app / "code")["kvm"]; shutil.rmtree(app); had and self.box.job("usb-" + n); self.plugs.pop(n, None)
         self.cloud.note(f"{title} was deleted")
         return {"deleted": n}
 
@@ -796,4 +796,5 @@ class Apps(Module):
         if a["usb"] and not there:  # with just one that fits, there is nothing to ask
             fit = [x["id"] for x in self.usb_list(req)["devices"] if x["kind"] == a["usb"] and not x["app"]]
             if len(fit) == 1: self.give_usb(n, fit)
+        if a["kvm"]: self.give_usb(n)
         return self.info(req, n)
