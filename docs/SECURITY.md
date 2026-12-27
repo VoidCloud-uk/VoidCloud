@@ -1,0 +1,52 @@
+# Security
+
+- People log in with a name and password. Admins control everything; members only see their own files, the shared files and the overview.
+- The first account is made with the link from the installer. If you forget the admin password, use `sudo voidcloud link` on the computer, and set a new one under My account.
+- `/etc/voidcloud/token` holds the computer's own key, which has admin rights. Only root can read it.
+- Private files are kept from other people on the page, but they are not encrypted. Whoever has the root password can read them.
+- Apps open inside VoidCloud and use its login. There are no separate app passwords. Everyone with an account can open an app, unless you choose otherwise on its settings page: only admins, some people, or everyone on your network without a login. Cameras starts with admins only. Website shows its pages to everyone, and only admins change them.
+- An app never gets your password or your login. VoidCloud tells ready-made apps the name of whoever is there, and tells your own apps only if you turn that on. Logging out ends the access to apps, too.
+- A program that calls one of your own apps without a browser can't log in. Set that app to "Everyone on my network, without a login".
+- The big apps (network drive, torrents, TV streaming) are Debian packages, installed only when you turn them on. Turning one off stops it and closes its firewall opening, but leaves it installed.
+- The network drive uses everyone's VoidCloud name and password. Windows needs a weaker kind of scrambled copy of those passwords, which is kept in files only root can read, and only while the drive is on. That is one more reason to use a password you use nowhere else.
+- Torrents is for admins, unless you open it to everyone with an account. It uses the VoidCloud login.
+- TV streaming has no password. Everyone on your network can play what is in Shared/Media and Shared/Downloads, and nothing else. An admin can open all of Shared to TVs instead. Private files are never shown.
+- Play on TV gives the TV an address that works without logging in, for that one file, that one TV and at most 12 hours. The box asks the network for players only when you press the button.
+- Radio, Podcasts and Weather contact radio-browser.info, itunes.apple.com, open-meteo.com and the stations and podcasts you choose. They refuse addresses inside your home network.
+- The store comes from github.com/VoidCloud-uk/apps, over https. The box looks there every six hours and when you open Add an app, and sends nothing about you. Whoever may change that project decides what the ready-made apps do, inside the sandbox every app runs in.
+- An app you get from the internet is someone else's code. It runs in the same sandbox as every app.
+- Files deleted over the network drive go to the trash too, except on USB drives.
+- Time Machine backups can be opened only by the person they belong to. They are erased together with that account.
+- The USB backup holds everyone's private files, unencrypted. The box keeps it hidden in Files, but whoever has the drive can read it.
+- The box tells your home network its name (`voidcloud.local`), and that it has a web page and a network drive. With Time Machine on, that includes the names of the people using it.
+- Share links work without logging in until they end. You can end them early under Files > Links.
+- Deleted files stay in the trash for 30 days. USB drives have no trash.
+- The page uses plain HTTP, so passwords are readable by anyone who can listen in on your network. Use a password you use nowhere else, and keep the box on your home network. Don't forward port 80 to the internet. System has a switch for that, see the next line.
+- "Open VoidCloud from the internet" (System) is off at first. It serves the same pages on port 8443 with encryption, and asks your router to let that port in. The box makes the certificate itself, so browsers warn once per device: compare the fingerprint. "Test it" asks ifconfig.co to knock on that port. The box's own access key is refused there, apps don't open there, and after 40 wrong passwords an hour from the internet nobody can log in from there for a while. Whoever knows an admin's password can control the whole box, so use long ones.
+- Apps run as an unprivileged user and can't see your files, other apps' files or the token. They can use your network, so only run code you trust.
+- The VPN (WireGuard) lets the phones and laptops you add reach your home from anywhere. It needs one open port on your router, UDP 51820, which VoidCloud only asks for when you press the button, and closes again when you turn the VPN off. Strangers get no answer from it. A device's key is shown once and not kept. Remove a lost device on the VPN page.
+- Tailscale and NetBird come from their makers' own package archives, checked against the keys in `server/keys/`, and only when you press Install. They run without rights on the box. Everyone in that network can reach the box, and with "whole home network" on, everything at home. Their makers' servers know which devices you have.
+- Alerts on your phone go through ntfy.sh, your own server, or the ntfy app on this box. Anyone who knows the long random topic name can read them, so keep it to yourself.
+- Storage shows other people's private files only as one total, never by name.
+- The VPN can use DuckDNS to give your home a fixed name. That service then knows your home's internet address.
+- The ad blocker sees the names of the sites your devices look up. It keeps counts, and the names it blocked most recently. Other names are passed to your router or the DNS service you choose, and not written down.
+- Cameras keeps its recordings and the camera passwords on the box, in the app's own folder. Only admins can open it, unless you let others in. Phone alerts go through ntfy.sh or the address you choose, without pictures.
+- Monitor sends the name of what went down to the alert address you choose.
+- Apps that may sleep are only put to sleep when memory runs short. A sleeping app is stopped, and keeps its data. The first visitor who is allowed in wakes it.
+- Minecraft runs Cuberite (cuberite.org, Apache licence), a light server that comes with the app. "Friends can join from outside" is on at first, see the next line. It never works without real Minecraft accounts, and never takes the port from another device. "Only real Minecraft accounts" asks Mojang's servers who a player is. Anyone at home can see who is playing, only admins can change things.
+- Apps can ask for ports in their `voidcloud.json`. VoidCloud opens them for the home network while the app runs. For the internet it also asks your router, over UPnP: right away for ready-made apps, and for others only after an admin allows it on the app's settings page. Such a port has no VoidCloud login in front of it.
+- Offline library gets its books from kiwix.org and its mirrors, over https, and shows them with Debian's kiwix-tools. Reading them asks nothing from the internet.
+- Navidrome comes from its makers on GitHub, once, and is only used if it is exactly the file VoidCloud knows. It reads one folder of Shared and can't change it. The admin who opens it first manages it, and others get their own account in it by themselves.
+- FreshRSS, Kanboard, DokuWiki and ntfy come from their makers, once, and are only used if they are exactly what VoidCloud knows (`kit/official.py` in the apps project). They see your VoidCloud name, not your password. FreshRSS contacts the sites you follow. For iPhones, ntfy tells ntfy.sh that a message came, but not what it says.
+- Apps that left the store keep working and keep their data, until you delete them.
+- An app you upload sees nothing of your files, until an admin lets it read one folder of Shared. It can never change anything there.
+- The home page shows what is on today from Household, Minecraft and Monitor to everyone with an account. Everyone only sees what comes from apps they may open.
+- An app sees a USB device only after an admin chose it for that app, and no other app sees it then. Hubs, drives, network cards and keyboards can't be chosen.
+- Game servers come from their makers (PaperMC, Purpur, Fabric, Mojang, TShock, Wube, or Steam) and run in the sandbox. They open their port at home while they are on, and to the internet only after an admin turns on "Friends can join from outside". Plugins and mods are other people's code with the same rights as the game.
+- Terminal is a shell inside an app's sandbox, for admins. It sees none of your files. From there you can log in to the computer itself with ssh, if it runs an SSH server.
+- Linux systems are virtual machines without rights on the computer, for admins. They can reach your home network and the internet, like any app. Their terminal is logged in as root of that system, so whoever may open the app can do anything in it.
+- Jellyfin can be opened without a VoidCloud login, because TVs have no way to give one. It then asks for its own. People who come from VoidCloud get in by themselves.
+- VS Code and Node-RED can run any program in their sandbox, so they start with admins only.
+- Drives are never formatted. The system drive can't be ejected.
+- One old drive is not a backup. Use the Backup page with a USB drive. It copies files, private files, apps, people and settings, but not trash or Mac backups. The copy of people holds scrambled passwords, the VPN's keys and the like. The same page puts things back: it never replaces or deletes what is on the box, and shows nobody other people's private files.
+- Going back to an older copy of people and settings brings back the passwords from then, and logs everyone out. How it was just before is kept as a copy too.

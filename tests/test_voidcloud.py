@@ -1,4 +1,4 @@
-import base64, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, zipfile
+import base64, hashlib, http.client, io, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1528,6 +1528,49 @@ class Everything(Library):
         p.stop(); s = self.mod["system"]; s.new.look = lambda: None; s.new.error = ""; r = self.go(); self.assertEqual((r["done"], r["bad"]), (["Radio"], [])); self.assertFalse(a.describe("radio")["update"]); self.assertGreater(r["at"], 0); self.assertFalse(s.note_all.exists()); self.assertIn("Updated: Radio", json.dumps(self.req("GET", "/care/diary?n=9")[1])); p.start()
     def test_goes_on_after_a_restart(self):
         s = self.mod["system"]; s.note_all.write_text("{}"); self.box.job_result = lambda a: {"error": "it did not start"} if a == "release" else {}; s.start(); self.until(lambda: not s.all["busy"]); self.assertEqual(s.all["bad"], ["VoidCloud: it did not start"]); self.assertFalse(s.note_all.exists())
+
+class Games(unittest.TestCase):
+    """The part that all game servers share, with a pretend game."""
+    GAME = "import sys\nprint('World made\\nDone (1.2s)! For help', flush=True)\nopen('world/level.dat', 'a').write('x' * 2000)\nfor l in sys.stdin:\n    l = l.strip()\n    print('got ' + l, flush=True)\n    if l == 'join': print('[1]: Ann joined the game', flush=True)\n    if l == 'leave': print('[1]: Ann left the game', flush=True)\n    if l == 'crash': sys.exit(3)\n    if l == 'stop': break\n"
+    MAIN = "import sys\nfrom game import *\ndef start(g): (AT / 'world').mkdir(exist_ok=True); (AT / 'game.py').write_text(GAME); (AT / 'said.txt').write_text(g.conf['name'] + g.conf['seed']); return [sys.executable, 'game.py'], AT, {}\nGame('Pretend', [words('name', 'Name', 'Home', '', 20, 1), choice('size', 'Size', [[1, 'One'], [2, 'Two']], 1), switch('real', 'Real', True)], lambda g: None, start, r'Done ', lambda g: ['world'], r': (\\w+) joined', r': (\\w+) left', agree=('Terms', 'https://example.com'), closed=lambda c: '' if c['real'] else 'no', say='say {}', kick='kick {}', buttons=[('Day', 'day')], lists=[('ops', 'Ops', 'None', 'op {}', 'deop {}')], addons=('plugins', '.jar', 'Plugins', ''), seed=True).run()\n"
+    def setUp(self):
+        import socket, subprocess
+        self.t = tempfile.TemporaryDirectory(); at = Path(self.t.name); code = at / "code"; code.mkdir(); (at / "data").mkdir(); self.at = at / "data"
+        for f in [*(P / "apps/kit").iterdir(), *(P / "server/web" / n for n in ("ui.js", "icons.js", "style.css", "theme.js"))]:
+            if f.is_file(): (code / f.name).write_bytes(f.read_bytes())
+        (code / "main.py").write_text(f"GAME = {self.GAME!r}\n" + self.MAIN); (code / "voidcloud.json").write_text(json.dumps({"ports": [{"port": 25999, "outside": "ask"}]}))
+        with socket.socket() as s: s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]
+        self.p = subprocess.Popen([sys.executable, "-B", "main.py"], cwd=code, env={**os.environ, "PORT": str(self.port), "DATA_DIR": str(self.at), "VOIDCLOUD_KEY": "k"}, stdout=subprocess.DEVNULL); self.wait(lambda: self.ask("GET", "/state")[0] == 200)
+    def tearDown(self): self.p.terminate(); self.p.wait(20); self.t.cleanup()
+    def wait(self, f):
+        end = time.time() + 20
+        while time.time() < end:
+            try:
+                if f(): return
+            except OSError: pass
+            time.sleep(.1)
+        self.fail("it did not happen")
+    def ask(self, method, path, body=None, admin="1"):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30); raw = body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode(); c.request(method, path, raw, {"X-VoidCloud-Key": "k", "X-VoidCloud-User": "ann", "X-VoidCloud-Admin": admin, "X-App": "1"}); r = c.getresponse(); d = r.read(); c.close(); return r.status, json.loads(d) if d[:1] in b"{[" else d
+    def state(self): return self.ask("GET", "/state")[1]
+    def is_on(self): self.wait(lambda: self.state()["state"] == "on")
+    def open_to(self): return json.loads((self.at / "ports.json").read_text())["outside"]
+    def test_a_whole_evening(self):
+        self.assertEqual(self.state()["state"], "agree"); self.assertEqual(self.ask("POST", "/power", {"on": True})[0], 409); self.assertEqual(self.ask("POST", "/agree", {}, "0")[0], 403); self.assertEqual(self.ask("POST", "/agree", {})[0], 200); self.is_on()
+        say = lambda t: self.assertEqual(self.ask("POST", "/command", {"text": t})[0], 200); say("join"); self.wait(lambda: [p["name"] for p in self.state()["players"]] == ["Ann"]); say("leave"); self.wait(lambda: not self.state()["players"])
+        for path, body in (("/do/Day", {}), ("/do/say", {"text": "hi all"}), ("/do/kick", {"name": "Ann"}), ("/lists/ops", {"name": "Ann", "on": True})): self.assertEqual(self.ask("POST", path, body)[0], 200, path)
+        self.wait(lambda: {"got day", "got say hi all", "got kick Ann", "got op Ann"} <= set(self.ask("GET", "/messages")[1]["lines"])); self.assertEqual(self.state()["lists"][0]["names"], ["Ann"])
+        for path, body in (("/command", {"text": "a\nb"}), ("/do/say", {"text": "a\nstop"}), ("/do/kick", {"name": "Ann\nstop"}), ("/lists/ops", {"name": "x;y", "on": True})): self.assertEqual(self.ask("POST", path, body)[0], 400, path)
+        say("crash"); self.wait(lambda: self.state()["state"] != "on"); self.is_on()
+        self.assertEqual(self.ask("POST", "/power", {"on": False})[0], 200); self.assertEqual(self.state()["state"], "off"); self.assertEqual(self.ask("POST", "/command", {"text": "x"})[0], 409)
+        member = self.ask("GET", "/state", None, "0")[1]; self.assertNotIn("fields", member); self.assertNotIn("copies", member); self.assertEqual(self.ask("GET", "/messages", None, "0")[0], 403)
+    def test_settings_and_copies(self):
+        self.ask("POST", "/agree", {}); self.is_on(); put = lambda d: self.ask("PUT", "/options", d)
+        for bad in ({"size": 3}, {"name": ""}, {"name": 'a"b'}, {"name": "a\nb"}, {"name": "x" * 21}): self.assertEqual(put(bad)[0], 400, bad)
+        self.assertEqual(put({"name": "New", "size": 2})[1], {"restarted": True}); self.is_on(); self.assertEqual((self.at / "server/said.txt").read_text(), "New"); self.assertEqual(self.open_to(), []); put({"outside": True}); self.assertEqual(self.open_to(), ["25999/tcp"]); put({"real": False}); self.assertEqual(self.open_to(), []); self.is_on()
+        self.assertEqual(self.ask("POST", "/copies", {})[0], 200); self.is_on(); name = self.state()["copies"][0]["name"]; f = self.at / "server/world/level.dat"; f.write_text("broken"); self.assertEqual(self.ask("POST", "/copies/" + name.replace(" ", "%20") + "/back", {})[0], 200); self.assertTrue(f.read_text().startswith("xx")); self.assertEqual(len(self.state()["copies"]), 2)
+        self.is_on(); self.assertEqual(self.ask("POST", "/new", {"seed": "a b;c"})[0], 400); self.assertEqual(self.ask("POST", "/new", {"seed": "77"})[0], 200); self.is_on(); self.assertEqual((self.at / "server/said.txt").read_text(), "New77")
+        self.assertEqual(self.ask("PUT", "/addons/x.jar", b"PK")[0], 200); self.assertEqual(self.state()["addons"]["files"], ["x.jar"]); self.assertEqual(self.ask("PUT", "/addons/..%2Fx.jar", b"PK")[0], 400); self.assertEqual(self.ask("PUT", "/addons/x.sh", b"PK")[0], 400); self.assertEqual(self.ask("DELETE", "/addons/x.jar", b"")[0], 200); self.assertEqual(self.state()["addons"]["files"], [])
 
 class Plugs(Library):
     """USB devices for apps, and apps that need a stronger computer."""

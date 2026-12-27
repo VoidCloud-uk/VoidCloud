@@ -140,6 +140,10 @@ Raise `Error(404, "no such note")` for what a person can understand and solve. A
 
 Save settings with `store.save(path, data)` and read them with `store.load(path, {})`: they survive a power cut, and a damaged file is replaced by the copy from before.
 
+`"computer": {"memory": 1800, "cores": 2}` says what the app needs, in MB and processor cores. Weaker computers show it on a shelf of its own and don't install it. `"usb": "serial"` (or `camera`, `printer`, `sound`, `input`) says that it uses something in the USB port: an admin chooses which, and the app gets it as `USB_DEVICE`. `"kvm": true` lets it use the processor's help for virtual machines.
+
+A game server needs little of its own: `kit/game.py` and `kit/game.js` do the page, the settings, players, messages, copies and the port. See `apps/terraria/main.py`. Programs from other makers use `kit/official.py`, and `kit/front.py` if they can't be told who is there. A program with no login of its own listens on a socket in the app's folder, not on a port, so that other apps can't get at it.
+
 `voidcloud.json` of a ready-made app may also have `"one": true` (it can be installed once), `"tool": "kiwix"` (a program from `TOOLS` in `apps.py` and `helper.py` that the box installs first, by itself) and `"reads": "Music"` (a folder of Shared it may read from the start, if that folder is there).
 
 ### Ports of its own
