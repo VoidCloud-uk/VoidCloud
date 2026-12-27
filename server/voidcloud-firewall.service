@@ -1,0 +1,16 @@
+[Unit]
+Description=VoidCloud firewall
+# Not on a My Cloud: there the whole firewall is VoidCloud's, in /etc/nftables.conf.
+ConditionPathExists=/etc/voidcloud/firewall.nft
+After=nftables.service
+PartOf=nftables.service
+Before=voidcloud.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/voidcloud/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/voidcloud/firewall.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,8 @@
 """The only part of VoidCloud with full rights. Runs one fixed action, e.g. mount-sdb1, as voidcloud-helper@ACTION."""
 import ctypes, fcntl, grp, hashlib, ipaddress, json, os, pwd, re, shutil, socket, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import drives
 RUN, FILES = Path("/run/voidcloud"), Path("/srv/data/voidcloud/files")
 TYPES = {"ext4": "", "ext3": "", "btrfs": "", "vfat": ",umask=022", "exfat": ",umask=022", "ntfs": ",umask=022"}
 
@@ -11,8 +13,8 @@ def run(*a, ok=True, timeout=None):
     if ok and r.returncode: raise Fail((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else a[0] + " failed")
     return r.stdout
 def system_disks():
-    """The drive the system runs from. It can never be mounted, ejected or changed here."""
-    found = {re.sub(r"\d+$", "", p.name) for p in Path("/sys/block/md0/slaves").iterdir()}
+    """The drives this computer needs itself. They can never be mounted, ejected or changed here."""
+    found = {d["name"] for d in json.loads(run("lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINTS", timeout=30))["blockdevices"] if drives.needed(d, FILES)}
     if not found: raise Fail("could not tell which drive is the system drive")
     return found
 def outside(disk):
@@ -22,11 +24,11 @@ def points(disk):
     out = []
     for l in Path("/proc/mounts").read_text().splitlines():
         dev, at = l.split()[:2]
-        if re.fullmatch(f"/dev/{disk}[0-9]*", dev): out.append(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), at).encode("latin-1", "replace").decode(errors="replace"))
+        if re.fullmatch(f"/dev/{disk}(p?[0-9]+)?", dev): out.append(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), at).encode("latin-1", "replace").decode(errors="replace"))
     return out
 
 def mount(part):
-    disk = re.sub(r"\d+$", "", part); outside(disk)
+    disk = drives.whole(part); outside(disk)
     if any(re.fullmatch(f"/dev/{part} .*", l) for l in Path("/proc/mounts").read_text().splitlines()): raise Fail("that drive is already open")
     info = json.loads(run("lsblk", "-J", "-o", "LABEL,FSTYPE", "/dev/" + part))["blockdevices"][0]; kind = info["fstype"] or ""
     if kind not in TYPES: raise Fail(f"can't read this format: {kind or 'unformatted'}")
@@ -37,12 +39,13 @@ def mount(part):
     except BaseException: at.rmdir(); raise
     return {"message": f"Opened as {at.name} in Files", "folder": at.name}
 def eject(disk):
-    outside(disk); os.sync()
+    outside(disk); off = Path("/sys/block", disk, "device/delete"); os.sync()
+    if not off.exists(): raise Fail("this kind of drive can't be unplugged while the computer is on")
     for at in sorted(points(disk), key=len, reverse=True):
         try: run("umount", at, timeout=60)
         except Fail: raise Fail("the drive is still in use. Wait for uploads and downloads to finish, then try again")
         if Path(at).parent == FILES: Path(at).rmdir()
-    Path("/sys/block", disk, "device/delete").write_text("1"); return {"message": "Safe to unplug"}
+    off.write_text("1"); return {"message": "Safe to unplug"}
 def smart(disk, wake=True):
     a = ["smartctl", "-j", "-a", *([] if wake else ["-n", "standby"]), "/dev/" + disk]; d = json.loads(run(*a, ok=False, timeout=60) or "{}")
     if "power_on_time" not in d: raise Fail("this drive doesn't report its health")
@@ -60,7 +63,8 @@ def keep_time():
 def smart_all():
     try: keep_time()
     except (OSError, Fail, subprocess.TimeoutExpired) as e: print("could not keep the time:", e, file=sys.stderr)
-    for p in Path("/sys/block").glob("sd?"):
+    for p in Path("/sys/block").iterdir():
+        if not re.fullmatch(drives.DRIVE, p.name): continue
         try: save("smart-" + p.name, smart(p.name, wake=False))
         except (Fail, ValueError, KeyError, subprocess.TimeoutExpired): pass  # asleep or unsupported: keep the last reading
     return {}
@@ -98,11 +102,12 @@ LIVE = ("netdrive", "vpn", "adblock")  # these take new settings without stoppin
 OTHERS = {"tailscale": ("https://pkgs.tailscale.com/stable/debian", "trixie", "tailscale.gpg", {"usr/sbin/tailscaled": "tailscaled", "usr/bin/tailscale": "tailscale"}),
           "netbird": ("https://pkgs.netbird.io/debian", "stable", "netbird.asc", {"usr/bin/netbird": "netbird"})}
 PROGRAMS = Path("/opt/voidcloud-extras")
+def machine(): return run("dpkg", "--print-architecture").strip()
 def fetch(extra):
     url, suite, key, wanted = OTHERS[extra]; at = Path("/var/cache/voidcloud-extras") / extra; shutil.rmtree(at, True); (at / "lists/partial").mkdir(parents=True); (at / "cache/archives/partial").mkdir(parents=True)
     try:
         if shutil.disk_usage("/").free < 250 << 20: raise Fail("there is too little room on the system disk")
-        (at / "from.list").write_text(f"deb [signed-by=/opt/voidcloud/keys/{key} arch=armhf] {url} {suite} main\n"); os.chdir(at)
+        (at / "from.list").write_text(f"deb [signed-by=/opt/voidcloud/keys/{key} arch={machine()}] {url} {suite} main\n"); os.chdir(at)
         own = ["-o", f"Dir::Etc::sourcelist={at}/from.list", "-o", "Dir::Etc::sourceparts=-", "-o", f"Dir::State::Lists={at}/lists", "-o", f"Dir::Cache={at}/cache", "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Languages=none"]
         apt(*own, "update"); apt(*own, "download", extra); debs = list(at.glob("*.deb"))
         if len(debs) != 1: raise Fail("the program was not found")
@@ -250,20 +255,26 @@ LISTS = {"normal": ["https://raw.githubusercontent.com/StevenBlack/hosts/master/
 def adblock_conf(s, resolv):
     up = {"quad9": ["9.9.9.9", "149.112.112.112"], "router": [ip for ip in re.findall(r"^nameserver\s+(\d+\.\d+\.\d+\.\d+)", resolv, re.M) if not ip.startswith("127.")]}.get(s.get("server")) or ["1.1.1.1", "1.0.0.1"]
     return {"lists": LISTS.get(s.get("level", "normal"), []) + [u for a in s.get("also", []) for u in LISTS.get(a, [])], "allow": s.get("allow", []), "deny": s.get("deny", []), "names": s.get("names", {}), "paused": s.get("paused", 0), "upstream": up}
+OURS = Path("/etc/voidcloud/firewall.nft")  # on any other computer than a My Cloud. There /etc/nftables.conf is ours as a whole
+def rules(): return OURS if OURS.exists() else Path("/etc/nftables.conf")
+def shut(text, rule, tag):
+    """A My Cloud refuses everything that is not opened. Elsewhere what we turn on has to be closed for strangers one by one."""
+    return [f'\t\t{rule} drop comment "{tag}"'] if "table inet voidcloud {" in text and " dport " in rule else []
 def firewall_text(text, on):
-    """nftables.conf with exactly the openings the running extras need."""
-    lines = [l for l in text.splitlines() if "voidcloud extra" not in l]; at = [i for i, l in enumerate(lines) if "tcp dport" in l and "9001-9099" in l]
+    """The firewall rules with exactly the openings the running extras need."""
+    lines = [l for l in text.splitlines() if "voidcloud extra" not in l]; at = [i for i, l in enumerate(lines) if "tcp dport" in l and "9001-9099" in l and "accept" in l]
     if len(at) != 1: raise Fail("could not update the firewall rules")
-    return "\n".join(lines[:at[0] + 1] + [f'\t\tip saddr @private {rule} accept comment "voidcloud extra"' for e in sorted(on) for rule in EXTRAS[e][2]] + (['\t\tudp dport 51820 accept comment "voidcloud extra"'] if "vpn" in on else []) + lines[at[0] + 1:] + (VPN_WALL if "vpn" in on else [])) + "\n"
+    wall = [l.replace("table inet filter", "table inet voidcloud") for l in VPN_WALL] if "table inet voidcloud {" in text else VPN_WALL
+    return "\n".join(lines[:at[0] + 1] + [l for e in sorted(on) for rule in EXTRAS[e][2] for l in (f'\t\tip saddr @private {rule} accept comment "voidcloud extra"', *shut(text, rule, "voidcloud extra"))] + (['\t\tudp dport 51820 accept comment "voidcloud extra"'] if "vpn" in on else []) + lines[at[0] + 1:] + (wall if "vpn" in on else [])) + "\n"
 # Ports that apps may ask for in their voidcloud.json. Never one that VoidCloud, or something it can turn on, uses itself.
 PANEL = 8443  # VoidCloud's own page for the internet, see door.py
 RESERVED = {1900, 1901, 5353, 8200, PANEL, 9091, 41641, 51413, 51820, *range(9000, 9100), *range(19000, 19100)}
 def port_ok(port, kind): return type(port) is int and 1024 <= port <= 65535 and port not in RESERVED and kind in ("tcp", "udp")
 def app_ports(text, ports):
     """The same rules, with the openings for apps. For the home network, or also for the internet: then slow enough that a flood of strangers can't fill the memory."""
-    lines = [l for l in text.splitlines() if "voidcloud app" not in l and "voidcloud game" not in l]; at = next((i for i, l in enumerate(lines) if "tcp dport" in l and "9001-9099" in l), None)
+    lines = [l for l in text.splitlines() if "voidcloud app" not in l and "voidcloud game" not in l]; at = next((i for i, l in enumerate(lines) if "tcp dport" in l and "9001-9099" in l and "accept" in l), None)
     if at is None: raise Fail("could not update the firewall rules")
-    new = [f'\t\tip saddr @private {p["kind"]} dport {p["port"]} accept comment "voidcloud app"' for p in ports] + [f'\t\t{p["kind"]} dport {p["port"]} ct state new limit rate 60/minute burst 30 packets counter accept comment "voidcloud app"' for p in ports if p.get("out") is True]
+    new = [f'\t\tip saddr @private {p["kind"]} dport {p["port"]} accept comment "voidcloud app"' for p in ports] + [f'\t\t{p["kind"]} dport {p["port"]} ct state new limit rate 60/minute burst 30 packets counter accept comment "voidcloud app"' for p in ports if p.get("out") is True] + [l for p in ports for l in shut(text, f'{p["kind"]} dport {p["port"]}', "voidcloud app")]
     return "\n".join(lines[:at + 1] + new + lines[at + 1:]) + "\n"
 def ports():
     """private/ports.json says which ones, see modules/ports.py. Everything in it is checked again here."""
@@ -291,14 +302,14 @@ def knock(port):
             s.settimeout(left)
             try: heard(s.recv(200), port, seen)
             except socket.timeout: break
-    now = run("nft", "list", "chain", "inet", "filter", "input", ok=False); return {**seen, "rules": [l.strip() for l in now.splitlines() if str(port) in l]}
+    now = run("nft", "list", "chain", "inet", "voidcloud" if OURS.exists() else "filter", "input", ok=False); return {**seen, "rules": [l.strip() for l in now.splitlines() if str(port) in l]}
 def firewall(extra, on):
     lock = open(ETC / "firewall.lock", "w"); fcntl.flock(lock, fcntl.LOCK_EX)  # two changes at once would lose one
     state = ETC / "open.json"; now = set(json.loads(state.read_text())) if state.exists() else set(); now = now | {extra} if on else now - {extra}
     apps = json.loads((ETC / "ports.json").read_text()) if (ETC / "ports.json").exists() else []
-    conf = Path("/etc/nftables.conf"); old = conf.read_text(); text = app_ports(firewall_text(old, now), apps)
+    conf = rules(); old = conf.read_text(); text = app_ports(firewall_text(old, now), apps)
     if text != old:
-        new = Path("/etc/nftables.conf.new"); new.write_text(text); run("nft", "-c", "-f", str(new)); mode = conf.stat().st_mode & 0o777; new.chmod(mode); new.rename(conf); run("nft", "-f", str(conf))
+        new = conf.with_name(conf.name + ".new"); new.write_text(text); run("nft", "-c", "-f", str(new)); mode = conf.stat().st_mode & 0o777; new.chmod(mode); new.rename(conf); run("nft", "-f", str(conf))
     write(state, json.dumps(sorted(now)))
 def media_user():
     try: pwd.getpwnam("voidmedia")
@@ -390,15 +401,16 @@ def steps(cmd, at, stamp):
         if m := re.fullmatch(r"STEP (\d+) (.+)\n", l): save("release-progress", {"percent": int(m[1]), "text": m[2], **stamp})
         elif not l.startswith("VOIDCLOUD_TOKEN=") and l.strip(): said.append(l.strip()); print(l, end="", flush=True)
     if p.wait(): raise Fail(" ".join(said[-6:])[-600:] or "the installer stopped")
+def signed(tar, sig, key):
+    if not key.is_file(): return False
+    with open(tar, "rb") as f: return subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(key), "-I", "voidcloud", "-n", "voidcloud-update", "-s", str(sig)], stdin=f, capture_output=True).returncode == 0
 def release():
-    """Installs what the main program received, but only if it was signed by the computer that may send updates."""
+    """Installs what the main program received or got from GitHub, but only if it was signed by the makers of VoidCloud (keys/release.pub), or by the computer that this box was set up from."""
     with tempfile.TemporaryDirectory(prefix="voidcloud-", dir="/var/tmp") as t:
         t = Path(t); tar, sig, new = t / "release", t / "signature", t / "new"; new.mkdir()
         shutil.copyfile(SENT, tar); shutil.copyfile(SENT.with_suffix(".sig"), sig); stamp = {"upload": hashlib.sha256(tar.read_bytes()).hexdigest()[:16]}  # from here on nobody else can change it
         try:
-            if not (KEYS / "update.pub").is_file(): raise Fail("this box only takes updates with its root password")
-            with open(tar, "rb") as f: ok = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(KEYS / "update.pub"), "-I", "voidcloud", "-n", "voidcloud-update", "-s", str(sig)], stdin=f, capture_output=True).returncode == 0
-            if not ok: raise Fail("this update was not signed by the computer that may send updates")
+            if not any(signed(tar, sig, k) for k in (KEYS / "update.pub", OWN / "keys/release.pub")): raise Fail("this update was not signed by someone who may make updates for this box")
             with tarfile.open(tar) as z: z.extractall(new, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
             about = json.loads((new / "release.json").read_text()); last = KEYS / "update-stamp"
             if about["stamp"] <= (int(last.read_text()) if last.exists() else 0): raise Fail("this update is older than the last one")
@@ -408,7 +420,7 @@ def release():
 def release_back(): steps(["sh", str(OWN / "install.sh"), "back"], "/", {}); return {"version": (OWN / "VERSION").read_text().strip()}
 def save(name, data):
     RUN.mkdir(mode=0o755, exist_ok=True); tmp = RUN / f".{name}.new"; tmp.write_text(json.dumps(data)); tmp.chmod(0o644); tmp.rename(RUN / f"{name}.json")
-ACTIONS = ((r"mount-(sd[a-z][0-9]{0,2})", mount), (r"eject-(sd[a-z])", eject), (r"smart-(sd[a-z])", smart), (r"selftest-(sd[a-z])", selftest), (r"smart-all", smart_all), (r"updates-check", updates_check), (r"updates-install", updates_install),
+ACTIONS = ((rf"mount-({drives.PART})", mount), (rf"eject-({drives.DRIVE})", eject), (rf"smart-({drives.DRIVE})", smart), (rf"selftest-({drives.DRIVE})", selftest), (r"smart-all", smart_all), (r"updates-check", updates_check), (r"updates-install", updates_install),
            *((rf"extra-{w}-({'|'.join(EXTRAS)})", fn) for w, fn in (("on", extra_on), ("off", extra_off), ("apply", extra_apply))), (rf"tool-({'|'.join(TOOLS)})", tool), (r"ports", ports), (r"knock-([0-9]{4,5})", knock), (r"vpn-status", vpn_status), (r"release", release), (r"release-back", release_back), (r"light", light), (r"squeeze", squeeze), (r"tailscale-status", tailscale_status), (r"tailscale-login", tailscale_login), (r"mesh-forget-(tailscale|netbird)", mesh_forget))
 def main(action):
     for rx, fn in ACTIONS:

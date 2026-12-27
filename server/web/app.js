@@ -12,7 +12,7 @@ if (location.hash.startsWith("#token=")) { session.token = localStorage.token = 
 // mode: "login", "setup" (make the first account) or "wait" (nobody has opened it with the box's key yet)
 function door(mode) {
   current++; modules = []; view.replaceChildren(); setup = mode === "setup"; $("shell").hidden = true; $("login").hidden = false; $("fields").hidden = mode === "wait"; $("logintext").hidden = mode === "login"; document.title = "VoidCloud";
-  $("logintext").textContent = setup ? "Create your account. You will be the admin." : "VoidCloud has no accounts yet. Run ./void open on your Mac to create the first one.";
+  $("logintext").textContent = setup ? "Create your account. You will be the admin." : "VoidCloud has no accounts yet. Open the link that the installer showed to create the first one. On the computer itself, sudo voidcloud link shows it again.";
   $("second").hidden = true; $("code").value = ""; $("enter").textContent = setup ? "Create account" : "Log in"; $("password").autocomplete = setup ? "new-password" : "current-password"; $("password").minLength = setup ? 8 : 0; if (mode !== "wait") $("name").focus();
 }
 const forget = () => { session.token = ""; localStorage.removeItem("token"); };

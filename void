@@ -3,6 +3,7 @@
 
   void setup IP            install or update the API on the box (asks for its root password)
   void update [--again]    send your latest changes to the box. --again also when it has them already
+  void publish             give this version to every box. They get it from GitHub by themselves
   void back                go back to the version before the last update
   void news                show what is new in each version
   void new-module NAME     start a new page and API for VoidCloud
@@ -138,6 +139,34 @@ def update(again=False):
         on, bad = [a for a in s["apps"] if a["state"] in ("running", "starting", "asleep")], [a["title"] or a["name"] for a in s["apps"] if a["state"] == "failed"]
         print(f"{len(on)} of {len(s['apps'])} apps are on or asleep." + (f" With a problem: {', '.join(bad)}." if bad else ""))
     print("Pages you have open will offer to reload. If something is worse than before: ./void back")
+def git(*a, data=None, ok=True):
+    p = subprocess.run(["git", "-C", str(HERE), *a], input=data, capture_output=True)
+    if ok and p.returncode: sys.exit(f"git {a[0]} did not work: {p.stderr.decode(errors='replace').strip()}")
+    return p.stdout.decode(errors="replace").strip()
+def sign(data):
+    with tempfile.TemporaryDirectory() as t:
+        f = Path(t) / "release"; f.write_bytes(data); p = subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(KEY), "-n", "voidcloud-update", str(f)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if p.returncode: sys.exit("The version could not be signed: " + p.stderr.strip())
+        s = Path(str(f) + ".sig"); known = HERE / "server/keys/release.pub"
+        with open(f, "rb") as i: p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(known), "-I", "voidcloud", "-n", "voidcloud-update", "-s", str(s)], stdin=i, capture_output=True)
+        if p.returncode: sys.exit("Boxes would refuse this: the key on this Mac does not belong to server/keys/release.pub.")
+        return s.read_bytes()
+def publish():
+    """The branch "release" holds the packed version, its signature and what is new. See server/releases.py."""
+    version, sum_ = check(); new = json.loads((HERE / "server/NEWS.json").read_text())["versions"][0]
+    if new["version"] != version: sys.exit(f"server/NEWS.json does not say yet what is new in {version}.")
+    if git("status", "--porcelain", "server"): sys.exit("There are changes in server/ that are not committed yet. Commit and push them first.")
+    git("fetch", "-q", "origin"); before = git("rev-parse", "-q", "--verify", "refs/remotes/origin/release", ok=False)
+    if git("rev-parse", "HEAD") != git("rev-parse", "-q", "--verify", "refs/remotes/origin/main", ok=False): sys.exit("GitHub does not have this version yet. Push it first.")
+    old = json.loads(git("show", before + ":release.json")) if before else {}
+    if old.get("sum") == sum_: print(f"{version} is already out."); return
+    if number(version) <= number(old.get("version", "0")): sys.exit(f"{old['version']} is already out, and this is {version}. Raise server/VERSION first.")
+    about = {"version": version, "sum": sum_, "stamp": time.time_ns() // 1_000_000}; data = pack(HERE / "server", more={"release.json": json.dumps(about).encode()})
+    files = {"voidcloud.tar.gz": data, "voidcloud.sig": sign(data), "release.json": json.dumps({**about, "title": new["title"], "points": new["points"]}, indent=1).encode() + b"\n",
+             "README.md": b"# VoidCloud, ready for boxes\n\nMade by `./void publish`. Boxes look here for a new version. They only install what the makers of VoidCloud signed.\n"}
+    tree = git("mktree", data="".join(f"100644 blob {git('hash-object', '-w', '--stdin', data=d)}\t{n}\n" for n, d in sorted(files.items())).encode())
+    made = git("commit-tree", tree, *(["-p", before] if before else []), "-m", f"VoidCloud {version}"); git("push", "-q", "origin", f"{made}:refs/heads/release")
+    print(f"VoidCloud {version} is out. Boxes look for it four times a day and install it at night.")
 def back():
     code, s = ask_box("GET", "/system/release") if conf() else (0, None)
     if code != 200: sys.exit("The box can't do this yet, or doesn't answer.")
@@ -213,6 +242,7 @@ def main(a):
     if len(a) == 2 and a[0] == "setup": setup(a[1])
     elif a in (["update"], ["update", "--again"]): update(len(a) == 2)
     elif a == ["back"]: back()
+    elif a == ["publish"]: publish()
     elif a == ["news"]: news()
     elif len(a) == 2 and a[0] == "new-module": new_module(a[1])
     elif a == ["list"]:

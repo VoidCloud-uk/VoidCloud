@@ -4,11 +4,17 @@ import grp, json, os, pwd, re, shlex, shutil, signal, socket, struct, subprocess
 from collections import deque
 from pathlib import Path
 from core import Error
-import bus
+import bus, drives
 
 HERE, RUN = Path(__file__).resolve().parent, Path("/run/voidcloud")
-SERVICES = {"voidcloud": "VoidCloud", "ssh": "Remote login (SSH)", "nftables": "Firewall", "smartmontools": "Drive monitoring", "chrony": "Clock", "rsync": "Rsync backups"}
+SERVICES = {"voidcloud": "VoidCloud", "ssh": "Remote login (SSH)", "nftables": "Firewall", "voidcloud-firewall": "Firewall", "smartmontools": "Drive monitoring", "chrony": "Clock", "rsync": "Rsync backups"}
 STATES = {"active": "running", "activating": "starting", "deactivating": "stopping", "inactive": "stopped"}
+
+
+def machine():
+    """armv7, arm64 or x86_64: what programs have to be built for. A 32-bit system on a 64-bit processor counts as what the system is."""
+    m = os.uname().machine; small = struct.calcsize("P") == 4
+    return {"aarch64": "armv7" if small else "arm64", "arm64": "arm64", "armv7l": "armv7", "armv8l": "armv7", "x86_64": "i386" if small else "x86_64", "amd64": "x86_64"}.get(m, m)
 
 
 class Linux:
@@ -122,8 +128,13 @@ class Linux:
     def last_words(self, box):
         """The last messages before the box, or only VoidCloud, stopped."""
         return self.journal("-b", "-1", "-n", "60", "-o", "short") if box else self.journal("-u", "voidcloud", "-n", "80", "-o", "cat")
+    def here(self, service):
+        """Not every Debian has all of them, and only one of the two firewalls is ours. See firewall.nft."""
+        own = Path("/etc/voidcloud/firewall.nft").exists()
+        return service != ("nftables" if own else "voidcloud-firewall") and any(Path(d, service + ".service").exists() for d in ("/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"))
     def services(self):
-        return [{"id": k, "title": t, "state": STATES.get(d.get("ActiveState"), d.get("ActiveState", "stopped"))} for (k, t), d in zip(SERVICES.items(), self.look([k + ".service" for k in SERVICES]))]
+        some = [k for k in SERVICES if self.here(k)]
+        return [{"id": k, "title": SERVICES[k], "state": STATES.get(d.get("ActiveState"), d.get("ActiveState", "stopped"))} for k, d in zip(some, self.look([k + ".service" for k in some]))]
     def logs(self, unit, problems, lines): return self.journal("-n", str(lines), "-o", "short", *(["-u", unit] if unit else []), *(["-p", "warning"] if problems else []))
 
     # --- jobs that need full rights run in helper.py, one fixed action at a time ---
@@ -150,6 +161,12 @@ class Linux:
         except (OSError, ValueError): return {}
     def job_log(self, action): return self.journal("-u", f"voidcloud-helper@{action}", "-n", "60", "-o", "cat").decode(errors="replace")
     def quick(self): return Path("/etc/voidcloud/update.pub").is_file()
+    def last_stamp(self):
+        """The newest version that was ever tried here, also when it did not work out."""
+        try: return int(Path("/etc/voidcloud/update-stamp").read_text())
+        except (OSError, ValueError): return 0
+    def has_light(self): return Path("/sys/class/leds/rgb:status").is_dir()
+    def machine(self): return machine()
     def power(self, what): self.ctl("--no-block", "reboot" if what == "restart" else "poweroff")
     def again(self): os.kill(os.getpid(), signal.SIGTERM)  # main.py says goodbye, and systemd starts it again
 
@@ -197,7 +214,10 @@ class Linux:
     def adblock_numbers(self):
         try: return json.loads(Path("/run/voidcloud-adblock/stats.json").read_text())
         except (OSError, ValueError): return {}
-    def _net(self): return tuple(int(Path(f"/sys/class/net/eth0/statistics/{k}_bytes").read_text()) for k in ("rx", "tx"))
+    def _net(self):
+        """Through the card that leads to the router, whatever it is called."""
+        way = next((l.split()[0] for l in Path("/proc/net/route").read_text().splitlines()[1:] if l.split()[1] == "00000000"), "lo")
+        return tuple(int(Path(f"/sys/class/net/{way}/statistics/{k}_bytes").read_text()) for k in ("rx", "tx"))
     def _sample(self, every=10):
         _, cpu = self._cpu((0, 0)); net, t = self._net(), time.time()
         while True:
@@ -225,19 +245,22 @@ class Linux:
         if time.monotonic() - self.drives[0] > 5: self.drives = (time.monotonic(), self.read_disks())
         return self.drives[1]
     def read_disks(self):
-        out = subprocess.run(["lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,TRAN,LABEL,FSTYPE,MAJ:MIN"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run(["lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,TRAN,LABEL,FSTYPE,MAJ:MIN,MOUNTPOINTS"], capture_output=True, text=True, timeout=30).stdout
         by, _ = self.mounts(); result = []
-        def is_system(d): return any(c.get("type", "").startswith("raid") or is_system(c) for c in d.get("children", []))
+        def where(p):
+            """The part itself, or what is built on it: a mirror, an encrypted or a flexible volume."""
+            return next((at for x in drives.tree(p) if (at := by.get(x["maj:min"].strip()) or next((m for m in drives.places(x) if m.startswith("/")), None))), None)
         for d in json.loads(out)["blockdevices"]:
-            if d["type"] != "disk" or not re.fullmatch(r"sd[a-z]", d["name"]): continue
+            if d["type"] != "disk" or not re.fullmatch(drives.DRIVE, d["name"]) or not d["size"]: continue
             parts = []
             for p in d.get("children") or [d]:
-                md = next((c for c in p.get("children", []) if c["type"].startswith("raid")), None); at = by.get((md or p)["maj:min"].strip()); x = {"name": p["name"], "size": p["size"], "label": p["label"] or "", "type": p["fstype"] or "", "mounted": at, "used": None}
+                at = where(p); x = {"name": p["name"], "size": p["size"], "label": p["label"] or "", "type": p["fstype"] or "", "mounted": at, "used": None}
                 if at:
-                    u = shutil.disk_usage(at); x["used"], x["space"] = u.used, u.total
+                    try: u = shutil.disk_usage(at); x["used"], x["space"] = u.used, u.total
+                    except OSError: pass  # not for us to look at
                 parts.append(x)
             smart = self.job_result("smart-" + d["name"])
-            result.append({"name": d["name"], "model": (d["model"] or "Unknown drive").strip(), "size": d["size"], "bus": (d["tran"] or "").upper(), "system": is_system(d), "parts": parts, "smart": smart if "error" not in smart else {}})
+            result.append({"name": d["name"], "model": (d["model"] or "Unknown drive").strip(), "size": d["size"], "bus": (d["tran"] or "").upper(), "system": drives.needed(d, "/srv/data/voidcloud/files"), "parts": parts, "smart": smart if "error" not in smart else {}})
         return result
 
 
@@ -299,7 +322,7 @@ class Demo:
                     if s.connect_ex(("127.0.0.1", int(m[1]))) == 0: out[int(m[1])] = True
         return out
     def last_words(self, box): return b"Demo log\n"
-    def services(self): return [{"id": k, "title": t, "state": "running"} for k, t in SERVICES.items()]
+    def services(self): return [{"id": k, "title": t, "state": "running"} for k, t in SERVICES.items() if k != "voidcloud-firewall"]
     def logs(self, unit, problems, lines): return f"Demo log: {unit or 'everything'}{', problems only' if problems else ''}\n".encode()
     def job(self, action, wait=True):
         if action == "light": self.lit = True; return {}
@@ -322,6 +345,9 @@ class Demo:
     def job_result(self, action): return {"checked": int(time.time()), "packages": ["openssl", "tzdata"]} if action == "updates-check" else {}
     def job_log(self, action): return ""
     def quick(self): return True
+    def last_stamp(self): return 0
+    def has_light(self): return True
+    def machine(self): return "armv7"
     def power(self, what): self.done.append(what)
     def again(self): self.done.append("again")
     def history(self):

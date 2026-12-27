@@ -1,6 +1,17 @@
 {
  "versions": [
   {
+   "version": "2.24.0",
+   "title": "For every Debian computer",
+   "points": [
+    "VoidCloud updates itself from GitHub. Turn that off, or update right away, under System",
+    "Runs on PCs, Raspberry Pis and other computers with Debian or Ubuntu, not only on a My Cloud",
+    "Log out always shows in the menu, however low the window is",
+    "Storage knows SSDs and memory cards",
+    "Log out is also on My account"
+   ]
+  },
+  {
    "version": "2.23.0",
    "title": "A store of its own",
    "points": [

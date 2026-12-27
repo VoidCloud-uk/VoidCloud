@@ -1,8 +1,25 @@
 # VoidCloud
 
-A small, custom system for a first-generation WD My Cloud (2 x 650 MHz ARM, 256 MB RAM), running on Debian 13.
-It has a web page and an API to run your own code, manage files and drives, and look after the box.
+Your own cloud at home: files, photos, music and films, apps, backups and a network drive, on one simple web page.
+It runs on any computer with Debian: a PC, a Raspberry Pi, or an old WD My Cloud with 256 MB of memory, which it was made for.
 Python standard library and plain JavaScript only: no packages to install, no build step.
+
+## Put it on a computer
+
+You need Debian 12 or newer, or a system made from it such as Ubuntu 22.04 or Raspberry Pi OS, and port 80 must be free. Run this on that computer:
+
+    curl -fsSL https://raw.githubusercontent.com/VoidCloud-uk/VoidCloud/main/get.sh | sudo sh
+
+It shows a link at the end. Open it in your browser and make your account. That is all.
+
+- **Updates** come by themselves, at night. If a new version doesn't start, the one before comes back. System, Updates has a button to do it right away, and a switch to turn it off. The makers sign every version, and boxes refuse anything else.
+- **Your files** are in `/srv/data/voidcloud`. To keep them on another drive, mount it at `/srv/data` before you install.
+- **Forgot your password?** `sudo voidcloud link` on that computer gives you a new way in.
+- **Take it off again:** `sudo voidcloud remove`. Your files stay.
+- **What it touches:** its own folders, its own services and its own firewall rules, which let only your home network in. Docker, web servers on other ports and the rest of your firewall stay as they are.
+- **What only a My Cloud has:** the status light. Minecraft is made for 32-bit ARM so far.
+
+For a first-generation WD My Cloud, see [installer](https://github.com/VoidCloud-uk/installer).
 
 ## The projects
 
@@ -20,11 +37,12 @@ To work on it, keep the apps next to `server/`, because the demo and the tests u
     git clone https://github.com/VoidCloud-uk/apps
     python3 tests/demo.py
 
-## Everyday use
+## For developers
 
     ./void open                    open the control page, logged in
     ./void deploy examples/hello   upload a file or folder and run it
     ./void update                  send your latest VoidCloud changes to the box
+    ./void publish                 give this version to every box, through GitHub
     ./void back                    go back to the version before
     ./void news                    what is new in each version
     ./void                         every command
@@ -40,6 +58,11 @@ To work on it, keep the apps next to `server/`, because the demo and the tests u
 | `server/launch.py`, `server/shim/` | Finds out how an app starts, gets its packages, and gives it its port |
 | `server/NEWS.json` | What is new in each version. Add to it together with `server/VERSION` |
 | `server/places.py` | Starred and recent files of each person |
+| `get.sh` | Puts VoidCloud on a computer |
+| `server/releases.py` | Looks on GitHub for a new version of VoidCloud |
+| `server/drives.py` | Names of drives, and which ones the computer needs itself |
+| `server/firewall.nft` | The firewall rules on any computer but a My Cloud |
+| `server/voidcloud.sh` | The `voidcloud` command on the computer |
 | `server/shelf.py` | The store: gets the apps from GitHub and keeps the last good copy |
 | `server/modules/safety.py` | Daily copies of people and settings, update checks, drive tests and the check-up |
 | `server/store.py` | Settings files that survive a power cut |
@@ -62,6 +85,7 @@ To work on it, keep the apps next to `server/`, because the demo and the tests u
 | `server/voidapp@.service` | The sandbox every app runs in |
 | `server/voidcloud-*.service` | How the network drive, torrents, TV streaming, VPN, ad blocker, Tailscale and NetBird run |
 | `server/install.sh` | Runs on the box. Puts the old version back if the new one doesn't start |
+| `tests/onbox.py` | Tries an installed VoidCloud. GitHub runs it on Debian and Ubuntu, on PC and ARM, after every change |
 | `tests/` | `sh tests/run.sh`, and `python3 tests/demo.py` to try the page on your computer |
 
 To add a feature, see [docs/MODULES.md](docs/MODULES.md).
@@ -69,7 +93,7 @@ To add a feature, see [docs/MODULES.md](docs/MODULES.md).
 ## Security
 
 - People log in with a name and password. Admins control everything; members only see their own files, the shared files and the overview.
-- The first account is made with `./void open`. If you forget the admin password, run `./void open` again and set a new one under My account.
+- The first account is made with the link from the installer, or `./void open`. If you forget the admin password, use `sudo voidcloud link` on the computer, or `./void open`, and set a new one under My account.
 - `.voidcloud.json` holds the box's own key, which has admin rights: keep that file private.
 - Private files are kept from other people on the page, but they are not encrypted. Whoever has the root password can read them.
 - Apps open inside VoidCloud and use its login. There are no separate app passwords. Everyone with an account can open an app, unless you choose otherwise on its settings page: only admins, some people, or everyone on your network without a login. Cameras starts with admins only. Website shows its pages to everyone, and only admins change them.

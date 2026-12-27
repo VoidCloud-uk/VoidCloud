@@ -2,6 +2,7 @@
 import base64, hashlib, json, os, re, time
 from box import SERVICES
 from core import HERE, Error, Module, route
+from releases import Releases
 
 def table(p):
     try: return json.loads(p.read_text())
@@ -13,10 +14,13 @@ def version(at):
 
 class System(Module):
     title, order, group = "System", 90, "box"
+    def start(self): (self.data / "private").mkdir(exist_ok=True, mode=0o700); self.new = Releases(self.data / "private", self.box, HERE)
 
     def alerts(self, user):
         out = []; n = len(self.box.job_result("updates-check").get("packages", [])); m = self.box.system(self.data)["memory_mb"]
         if n: out.append({"level": "info", "text": f"{n} Debian {'update is' if n == 1 else 'updates are'} ready.", "page": "system"})
+        care = self.cloud.module("care")
+        if (new := self.new.next()) and not (care and care.set["self"]): out.append({"level": "info", "text": f"VoidCloud {new['version']} is ready.", "page": "system"})
         if m["available"] < 25: out.append({"level": "bad", "text": f"Only {m['available']} MB of memory is free. Stop an app you don't need.", "page": "apps"})
         new = [p for p in self.cloud.problems.show() if time.time() - p["at"] < 86400 and not p["where"].startswith(("App ", "Page "))]  # an app says so itself, and what went wrong in a page is only for the list
         if new: out.append({"level": "info", "text": f"{new[0]['where']}: {new[0]['text'][:140]}" if len(new) == 1 else f"{len(new)} problems were written down today.", "page": "system"})
@@ -60,8 +64,25 @@ class System(Module):
     def release(self, req):
         """VoidCloud itself: its version, the one before, what is new, and how an update is going."""
         going = next((a for a in ("release", "release-back") if self.box.job_running(a)), None); last = self.box.job_result("release"); back = self.box.job_result("release-back")
-        return {"version": version(HERE), "sum": table(HERE / "release.json").get("sum", ""), "previous": version(HERE.with_name(HERE.name + ".old")), "quick": self.box.quick(), "news": table(HERE / "NEWS.json").get("versions", []),
+        return {"version": version(HERE), "sum": table(HERE / "release.json").get("sum", ""), "previous": version(HERE.with_name(HERE.name + ".old")), "quick": self.box.quick(), "news": table(HERE / "NEWS.json").get("versions", []), **self.new.state(),
                 "busy": going, "progress": self.box.job_result("release-progress") if going else {}, "upload": last.get("upload", ""), "error": last.get("error", ""), "back_error": back.get("error", "")}
+    def idle(self):
+        if any(map(self.box.job_running, ("release", "release-back", "updates-install"))): raise Error(409, "an update is already running")
+    @route("POST", "/system/release/check")
+    def look(self, req): self.new.look(); return self.release(req)
+    @route("POST", "/system/release/install")
+    def get_release(self, req): self.idle(); self.new.hand_over(); self.leaving(); self.box.job("release", wait=False); return {"started": True}
+    def keep_up(self, wanted, now=None):
+        """Every few minutes: looks for a new version four times a day. If you want that, it installs it at night, or after two days
+        when nobody is there. A box that is off every night gets it, too."""
+        now = now or time.time(); hour = time.localtime(now).tm_hour
+        if any(map(self.box.job_running, ("release", "release-back", "updates-install", "updates-check"))): return ""
+        if time.monotonic() - self.new.since > 6 * 3600: self.new.look()
+        new = self.new.next()
+        if not new or not wanted: return ""
+        apps = self.cloud.module("apps"); quiet = time.monotonic() - self.cloud.used > 1200 and not (apps and apps.gate.visitors(look=True))
+        if not (3 <= hour < 5 or quiet and now - new["since"] > 2 * 86400): return ""
+        self.cloud.note(f"VoidCloud {new['version']} is being installed"); self.new.hand_over(); self.leaving(); self.box.job("release", wait=False); return new["version"]
     def leaving(self): care = self.cloud.module("care"); care and care.leave()  # the light says: don't pull the plug now
     @route("PUT", "/system/release")
     def take_release(self, req):
@@ -71,8 +92,7 @@ class System(Module):
         if not self.box.quick(): raise Error(409, "this box only takes updates with its root password")
         if not sig or len(sig) > 4096: raise Error(400, "the update has no signature")
         if not 0 < req.size <= 64 << 20: raise Error(413, "that is not a VoidCloud update")
-        if any(map(self.box.job_running, ("release", "release-back", "updates-install"))): raise Error(409, "an update is already running")
-        at = self.data / "private/release"; new = at.with_suffix(".part"); at.parent.mkdir(exist_ok=True, mode=0o700)
+        self.idle(); at = self.data / "private/release"; new = at.with_suffix(".part"); at.parent.mkdir(exist_ok=True, mode=0o700)
         try:
             with open(new, "wb") as f: req.save_to(f); os.fsync(f.fileno())
             at.with_suffix(".sig").write_bytes(sig); os.replace(new, at)
@@ -81,8 +101,7 @@ class System(Module):
     @route("POST", "/system/release/back")
     def go_back(self, req):
         if not version(HERE.with_name(HERE.name + ".old")): raise Error(409, "there is no version before this one")
-        if any(map(self.box.job_running, ("release", "release-back", "updates-install"))): raise Error(409, "an update is already running")
-        self.leaving(); self.box.job("release-back", wait=False); return {"started": True}
+        self.idle(); self.leaving(); self.box.job("release-back", wait=False); return {"started": True}
     @route("POST", "/system/restart")
     def restart(self, req): self.leaving(); self.box.power("restart"); return {"ok": True, "action": "restart"}
     @route("POST", "/system/shutdown")

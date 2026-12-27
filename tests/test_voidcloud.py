@@ -1,4 +1,4 @@
-import base64, hashlib, io, json, os, re, struct, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, zipfile
+import base64, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 from unittest import mock
 sys.dont_write_bytecode = True
@@ -120,9 +120,9 @@ class AppHelp(Server):
         self.req("PUT", "/apps/my-page?file=main.py", web); self.assertEqual(self.req("GET", "/apps/my-page")[1]["title"], "My Page!"); self.assertEqual(self.req("POST", "/apps/my-page/title", b'{"title": "a\\nb"}')[0], 400); self.assertEqual(self.req("POST", "/apps/my-page/title", b'{"title": "Site"}')[1]["title"], "Site"); self.assertEqual(self.mod["apps"].free("a" * 32), "a" * 32)
         self.req("PUT", "/apps/bad?file=main.py", b"import nothing_here"); self.until(lambda: "nothing_here" in self.req("GET", "/apps/bad")[1].get("why", "")); self.assertEqual(self.req("GET", "/overview/start")[1], {"account": False, "files": False, "drive": False, "app": True, "people": False})
     def test_status_is_asked_once(self):
-        b = box.Linux.__new__(box.Linux); b.remember(); asked = []; b.show = lambda units, props: asked.append(units) or [{"Id": u, "ActiveState": "active"} for u in units]; b.ctl = lambda *a, **k: ""
+        b = box.Linux.__new__(box.Linux); b.remember(); asked = []; b.here = lambda s: s != "voidcloud-firewall"; b.show = lambda units, props: asked.append(units) or [{"Id": u, "ActiveState": "active"} for u in units]; b.ctl = lambda *a, **k: ""
         for _ in range(5): b.app_states(["a"]); b.services(); b.units(["voidcloud-tv"])
-        self.assertEqual(len(asked), 3); b.known_at = -1e9; b.app_states(["a"]); self.assertEqual(len(asked), 4); self.assertEqual(len(asked[-1]), 2 + len(box.SERVICES)); b.app_stop("a"); b.services(); self.assertEqual(len(asked), 5)
+        self.assertEqual(len(asked), 3); b.known_at = -1e9; b.app_states(["a"]); self.assertEqual(len(asked), 4); self.assertEqual(len(asked[-1]), 1 + len(box.SERVICES)); b.app_stop("a"); b.services(); self.assertEqual(len(asked), 5)
         b.hurry = 0; b.known_at = time.monotonic() - 10; slow = threading.Event(); quick = b.show; b.show = lambda *a: slow.wait(5) and quick(*a); began = time.time(); self.assertEqual(b.services()[0]["state"], "running"); self.assertLess(time.time() - began, .5); slow.set(); self.until(lambda: len(asked) == 6)  # nobody waits for a refresh
         b.known_at = time.monotonic() - 10; b.show = lambda *a: b.forget() or quick(*a); b.fetch([], time.monotonic()); self.assertLess(b.known_at, 0)  # changed while asking: ask again
 
@@ -248,6 +248,13 @@ class Drives(Server):
             for a in ("mount-sda4", "mount-sda", "eject-sda"): self.assertEqual(helper.main(a), 1); self.assertEqual(save.call_args[0][1], {"error": "that is the system drive"})
             for a in ("mount-../x", "mount-sdb1;id", "mount-sdb123", "eject-sdb1", "eject-md0", "smart-sda x", "format-sdb", ""): self.assertEqual(helper.main(a), 2, a)
             run.assert_not_called()
+    def test_other_computers(self):
+        import drives; F = "/srv/data/voidcloud/files"; d = lambda name, *kids, type="disk", at=(None,): {"name": name, "type": type, "mountpoints": list(at), "children": list(kids)}; p = lambda n, *a, kids=(): d(n, *kids, type="part", at=a or (None,))
+        for used, x in ((True, d("nvme0n1", p("nvme0n1p1", "/boot/efi"), p("nvme0n1p2", "/"))), (True, d("mmcblk0", p("mmcblk0p2", "/"))), (True, d("sda", p("sda1", "[SWAP]"))), (True, d("sdb", p("sdb1", "/mnt/films"))), (True, d("sdc", p("sdc1", kids=[d("vg-root", type="lvm", at=("/",))]))), (True, d("sdd", d("md0", type="raid1"))),
+                        (False, d("sde", p("sde1"))), (False, d("sde", p("sde1", F + "/USB-X"))), (True, d("sde", p("sde1", F + "-else"))), (False, d("sdf", at=(F + "/USB-Y",)))): self.assertEqual(drives.needed(x, F), used, x)
+        self.assertEqual([drives.whole(x) for x in ("sda1", "sdb", "nvme0n1p12", "nvme1n1", "mmcblk0p2")], ["sda", "sdb", "nvme0n1", "nvme1n1", "mmcblk0"])
+        with mock.patch.object(helper, "run", return_value=json.dumps({"blockdevices": [d("sda", p("sda1", "/")), d("sdb", p("sdb1"))]})): self.assertEqual(helper.system_disks(), {"sda"})
+        with mock.patch.object(helper, "run", return_value='{"blockdevices": []}'), self.assertRaises(helper.Fail): helper.system_disks()
     def test_smart_reading(self):
         d = {"smart_status": {"passed": True}, "temperature": {"current": 31}, "power_on_time": {"hours": 9}, "power_cycle_count": 3, "ata_smart_attributes": {"table": [{"id": 5, "raw": {"value": 0}}, {"id": 197, "raw": {"value": 2}}]},
              "ata_smart_data": {"self_test": {"status": {"value": 249, "remaining_percent": 90}}}, "ata_smart_self_test_log": {"standard": {"table": [{"type": {"string": "Short offline"}, "status": {"string": "Completed", "passed": True}, "lifetime_hours": 8}]}}}
@@ -605,6 +612,10 @@ class Extras(Files):
     def test_settings_files(self):
         c = helper.smb_conf(["ann", "bob"]); a, b = map(helper.unix_name, ("ann", "bob")); self.assertIn(f"[private-ann]\n  path = /srv/data/voidcloud/homes/ann\n  valid users = {a}\n", c); self.assertIn(f"valid users = {a} {b}\n", c); self.assertIn("valid users = nobody", helper.smb_conf([])); self.assertNotIn("guest ok", c)
         t = helper.torrent_conf({"speed-limit-up": 5, "ratio-limit": 3, "rpc-authentication-required": False}, "ann", "{x"); self.assertEqual((t["speed-limit-up"], t["ratio-limit"], t["rpc-authentication-required"], t["rpc-port"], t["rpc-bind-address"]), (5, 3, True, 19091, "127.0.0.1"))
+    def test_firewall_of_other_computers(self):
+        N = (P / "server/firewall.nft").read_text(); t = helper.firewall_text(N, {"netdrive", "vpn"}); self.assertEqual(helper.firewall_text(t, set()), N); self.assertNotIn("table inet filter", t); a, b = t.index('@private tcp dport 445 accept'), t.index("\t\ttcp dport 445 drop"); self.assertLess(a, b)
+        t = helper.app_ports(N, [{"port": 5000, "kind": "udp", "out": True}, {"port": 5001, "kind": "tcp", "out": False}]); self.assertLess(t.index("udp dport 5000 ct state new limit"), t.index("udp dport 5000 drop")); self.assertLess(t.index("@private tcp dport 5001 accept"), t.index("tcp dport 5001 drop")); self.assertEqual(helper.app_ports(t, []), N)
+        self.assertNotIn("drop comment", helper.app_ports(helper.firewall_text(self.NFT, {"netdrive"}), [{"port": 5001, "kind": "tcp", "out": False}]))
     def test_firewall(self):
         both = helper.firewall_text(self.NFT, {"tv", "netdrive"}); self.assertEqual(both.count("ip saddr @private"), 5); self.assertIn('ip saddr @private tcp dport 445 accept comment "voidcloud extra"\n', both); self.assertEqual(helper.firewall_text(both, {"tv", "netdrive"}), both); self.assertEqual(helper.firewall_text(both, set()), self.NFT); self.assertEqual(helper.firewall_text(self.NFT, {"torrents"}), self.NFT)
         with self.assertRaises(helper.Fail): helper.firewall_text("table x {}", {"tv"})
@@ -725,6 +736,39 @@ class Releases(Server):
         self.assertIn("not signed", send(d + b"x", s)); self.assertIn("not signed", send(*make(key=other))); self.assertIn("not signed", send(*make(space="file"))); self.assertEqual(send(d, b""), 400); self.assertEqual(self.runs, [])
         self.h.steps = lambda *a: self.runs.append(a); self.assertEqual(send(d, s), ""); self.assertIn("older", send(d, s)); self.assertIn("older", send(*make(4))); self.assertEqual(len(self.runs), 1)
         self.box.quick = lambda: False; self.assertEqual(send(*make(9)), 409); self.box.quick = lambda: True; self.req("POST", "/setup", b'{"name": "ann", "password": "ann-password"}'); self.req("POST", "/people", b'{"name": "bob", "password": "bob-password"}'); bob = self.req("POST", "/login", b'{"name": "bob", "password": "bob-password"}')[1]["token"]; self.assertEqual(send(*make(9), bob), 403); self.assertEqual(self.req("POST", "/system/release/back", b"", bob)[0], 403)
+    def shelf(self, stamp, key=None, version="9.9.9", drop=()):
+        """What GitHub would send: the branch "release", as ./void publish makes it."""
+        import tarfile as tf; f = self.t / "r.tar"
+        with tf.open(f, "w:gz") as z: self.put(z, "release.json", json.dumps({"version": version, "sum": f"s{stamp}", "stamp": stamp}).encode()); self.put(z, "helper.py", b""); self.put(z, "VERSION", version.encode())
+        Path(str(f) + ".sig").unlink(missing_ok=True); subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key or self.key), "-n", "voidcloud-update", str(f)], check=True, capture_output=True); at = self.t / "github.tar.gz"
+        with tf.open(at, "w:gz") as z:
+            for n, d in (("voidcloud.tar.gz", f.read_bytes()), ("voidcloud.sig", Path(str(f) + ".sig").read_bytes()), ("release.json", json.dumps({"version": version, "sum": f"s{stamp}", "stamp": stamp, "title": "Better", "points": ["One", 2]}).encode()), ("../evil", b"x")):
+                if n not in drop: self.put(z, "VoidCloud-release/" + n, d)
+        return at
+    @staticmethod
+    def put(z, name, data): import tarfile as tf; i = tf.TarInfo(name); i.size = len(data); z.addfile(i, io.BytesIO(data))
+    def test_versions_from_github(self):
+        import releases; m = self.mod["system"]; m.new.here = self.t / "opt"; go = lambda method, p: self.req(method, "/system/release" + p, b"" if method == "POST" else None); (self.t / "opt/keys").mkdir(); (self.t / "etc/update.pub").rename(self.t / "opt/keys/release.pub"); done = self.t / "etc/update-stamp"; self.box.last_stamp = lambda: int(done.read_text()) if done.exists() else 0
+        def look(at): m.new.since = -1e9; (m.new.at / "etag").unlink(missing_ok=True); p = mock.patch.object(releases, "SOURCE", Path(at).as_uri()); p.start(); r = go("POST", "/check")[1]; p.stop(); return r
+        self.assertEqual(go("POST", "/install")[0], 409); self.assertIsNone(go("GET", "")[1]["next"])
+        r = look(self.t / "nowhere"); self.assertIn("internet", r["look_error"]); self.assertIsNone(r["next"]); (self.t / "junk").write_bytes(b"junk" * 99); self.assertTrue(look(self.t / "junk")["look_error"]); self.assertIn("not a version", look(self.shelf(5, drop=("voidcloud.sig",)))["look_error"])
+        r = look(self.shelf(5)); self.assertEqual((r["next"]["version"], r["next"]["title"], r["next"]["points"], r["look_error"]), ("9.9.9", "Better", ["One"], "")); self.assertFalse(list(self.t.rglob("evil"))); self.assertGreater(r["looked"], 0)
+        care = self.mod["care"]; self.assertTrue(care.set["self"]); self.assertNotIn("is ready", json.dumps(m.alerts(None))); self.assertEqual(self.req("PUT", "/care", b'{"self": false}')[0], 200); self.assertIn("VoidCloud 9.9.9 is ready", json.dumps(m.alerts(None)))
+        m.new.since = time.monotonic(); at = lambda h, days=0: time.mktime((2026, 5, 4, h, 30, 0, 0, 0, -1)) + days * 86400; os.utime(m.new.at / "release.json", (at(12), at(12)))
+        self.s.cloud.used = -1e9; self.assertEqual([m.keep_up(False, at(3, 1)), m.keep_up(True, at(14)), m.keep_up(True, at(14, 1))], ["", "", ""]); self.s.cloud.used = time.monotonic(); self.assertEqual(m.keep_up(True, at(14, 9)), "")  # not wanted, too soon, someone is there
+        self.assertEqual(self.runs, []); self.assertEqual(m.keep_up(True, at(3, 1)), "9.9.9"); self.assertEqual(go("POST", "/install")[0], 409); self.until(lambda: not self.busy); r = go("GET", "")[1]; self.assertEqual((r["version"], r["next"], r["error"]), ("9.9.9", None, "")); self.assertEqual(len(self.runs), 1)
+        r = look(self.shelf(6, version="9.9.10")); self.assertEqual(r["next"]["version"], "9.9.10"); self.fail_with = "it did not start"; self.assertEqual(go("POST", "/install")[0], 200); self.until(lambda: not self.busy); r = go("GET", "")[1]; self.assertEqual((r["version"], r["next"]), ("9.9.9", None)); self.assertIn("did not start", r["error"])  # and not again every night
+        other = self.t / "other2"; subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(other)], check=True); self.fail_with = ""; self.assertTrue(look(self.shelf(7, key=other))["next"]); n = len(self.runs); go("POST", "/install"); self.until(lambda: not self.busy); self.assertIn("not signed", go("GET", "")[1]["error"]); self.assertEqual(len(self.runs), n)
+    def test_publishing(self):
+        """./void publish, with a folder in place of GitHub, and get.sh takes what comes out."""
+        git = lambda *a, at=None: subprocess.run(["git", "-C", str(at or work), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, text=True).stdout
+        hub, work = self.t / "hub.git", self.t / "work"; subprocess.run(["git", "init", "-q", "--bare", str(hub)], check=True); (work / "server/keys").mkdir(parents=True); shutil.copy(P / "void", work); subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True); git("remote", "add", "origin", str(hub)); git("config", "user.name", "t"); git("config", "user.email", "t@example.com")
+        def new(v): (work / "server/VERSION").write_text(v); (work / "server/NEWS.json").write_text(json.dumps({"versions": [{"version": v, "title": "T", "points": ["p"]}]})); (work / "server/install.sh").write_text("true\n")
+        def publish(): p = subprocess.run([sys.executable, str(work / "void"), "publish"], env={**os.environ, "VOIDCLOUD_CONFIG": str(self.conf)}, capture_output=True, text=True, stdin=subprocess.DEVNULL); return p.returncode, p.stdout + p.stderr
+        (work / "server/keys/release.pub").write_bytes((self.t / "etc/update.pub").read_bytes()); new("2.0.0"); (work / ".gitignore").write_text("__pycache__\n"); git("add", "."); self.assertIn("not committed", publish()[1]); git("commit", "-qm", "x"); self.assertIn("Push it first", publish()[1]); git("push", "-q", "origin", "main"); c, out = publish(); self.assertEqual(c, 0, out)
+        show = lambda n: subprocess.run(["git", "-C", str(hub), "show", "release:" + n], check=True, capture_output=True).stdout; self.assertEqual(json.loads(show("release.json"))["points"], ["p"]); self.assertIn("already out", publish()[1]); (self.t / "a").write_bytes(show("voidcloud.tar.gz")); (self.t / "b").write_bytes(show("voidcloud.sig")); self.assertTrue(self.h.signed(self.t / "a", self.t / "b", self.t / "etc/update.pub"))
+        (work / "server/new.py").write_text("x = 1\n"); git("add", "."); git("commit", "-qm", "y"); git("push", "-q", "origin", "main"); self.assertIn("Raise server/VERSION", publish()[1]); new("2.0.1"); git("commit", "-qam", "z"); git("push", "-q", "origin", "main"); self.assertEqual(publish()[0], 0); self.assertEqual(json.loads(show("release.json"))["version"], "2.0.1")
+        key = (P / "server/keys/release.pub").read_text().split(); self.assertEqual(key[0], "voidcloud"); self.assertEqual(len(key), 3); self.assertIn(f'KEY="{key[1]} {key[2]}"', (P / "get.sh").read_text())
     def test_go_back(self):
         self.assertEqual(self.req("POST", "/system/release/back", b"")[0], 200); self.assertEqual(self.req("POST", "/system/release/back", b"")[0], 409); self.until(lambda: not self.busy); self.assertEqual(self.runs[0][-1], "back"); (self.t / "opt.old/VERSION").unlink(); self.assertEqual(self.req("POST", "/system/release/back", b"")[0], 409)
     def test_installer_goes_back(self):
@@ -1283,7 +1327,7 @@ d=Path(sys.argv[2]);print(json.dumps([r,sorted(str(p.relative_to(d)) for p in d.
             size, s = pack(src, ("app-1/run", b"x"), ("app-1/../../evil", b"y")); r = go(size, s, v="3"); self.assertIn("something odd", r[0]); self.assertFalse((t / "evil").exists()); self.assertTrue(all(f.startswith("program-2/") for f in r[1]))
     def test_official_pages(self):
         """Until the program is there, its page says how far it is. Nobody gets past the login."""
-        self.install_quiet("ntfy"); c, s = self.app("GET", "/state"); self.assertEqual((c, s["size"]), (200, 32304253)); self.assertIn(s["doing"], ("get", "unpack")); self.assertEqual(self.app("GET", "/state", login=False)[0], 401); self.assertIn(b"getting(", self.app("GET", "/kit/app.js")[1])
+        self.install_quiet("ntfy"); c, s = self.app("GET", "/state"); self.assertEqual((c, s["size"] in (32304253, 31894389, 33371512)), (200, True)); self.assertIn(s["doing"], ("get", "unpack")); self.assertEqual(self.app("GET", "/state", login=False)[0], 401); self.assertIn(b"getting(", self.app("GET", "/kit/app.js")[1])
         from http.server import BaseHTTPRequestHandler
         got = []
         class H(BaseHTTPRequestHandler):
@@ -1666,7 +1710,9 @@ class Networks(Files):
         for name, (url, _, key, _) in helper.OTHERS.items(): self.assertTrue(url.startswith("https://")); self.assertGreater((P / "server/keys" / key).stat().st_size, 1000)
         with tempfile.TemporaryDirectory() as t:
             t, real, done = Path(t), helper.Path, []
-            def run(*a, **k): out = Path(a[3]); (out / "usr/bin").mkdir(parents=True); (out / "usr/bin/netbird").write_bytes(b"ELF"); (out / "postinst").write_text("no")
+            def run(*a, **k):
+                if a[0] == "dpkg": return "armhf\n"
+                out = Path(a[3]); (out / "usr/bin").mkdir(parents=True); (out / "usr/bin/netbird").write_bytes(b"ELF"); (out / "postinst").write_text("no")
             def apt(*a): done.append(a); a[-2] == "download" and Path("netbird_0.85.2_armhf.deb").write_bytes(b"x")
             here = os.getcwd()
             try:

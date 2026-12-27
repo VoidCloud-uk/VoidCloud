@@ -63,7 +63,7 @@ def plan(at=".", start=""):
     if has("Dockerfile") or has("docker-compose.yml") or has("compose.yml"): raise NoPlan("this project is made for Docker, which is too big for this box. If it has a normal way to start, fill in the start command")
     hint = {"go.mod": "Go", "Cargo.toml": "Rust", "pom.xml": "Java", "build.gradle": "Java", "CMakeLists.txt": "C++", "Makefile": "C"}
     for f, lang in hint.items():
-        if has(f): raise NoPlan(f"this is {lang} source code, which has to be built first. Build it for Linux ARMv7 and upload the finished program")
+        if has(f): raise NoPlan(f"this is {lang} source code, which has to be built first. Build it for Linux and this kind of processor, and upload the finished program")
     raise NoPlan("nothing here can be started. " + (f"It has {', '.join(files[:6])}{' and more' if len(files) > 6 else ''}. " if files else "") + "Include a main.py, main.js, main.sh or index.html")
 
 def python(at, f, read):
@@ -142,5 +142,5 @@ def main():
     if not shutil.which(cmd[0]): sys.exit(f"{cmd[0]} is not installed on this box (or is not executable)")
     if cmd[0] == "sh" and "sh" == os.path.basename(cmd[0]) and len(cmd) == 3 and (m := re.match(r"(?:exec )?(node|npm|npx|php|ruby|java|deno|bun)\b", cmd[2])) and not shutil.which(m[1]): sys.exit(f"{m[1]} is not installed on this box (or is not executable)")
     try: os.execvp(cmd[0], cmd)
-    except OSError as e: sys.exit(f"cannot start {cmd[0]}: {e.strerror} (programs must be built for Linux ARMv7)")
+    except OSError as e: sys.exit(f"cannot start {cmd[0]}: {e.strerror} (programs must be built for Linux on this kind of processor, {os.uname().machine})")
 if __name__ == "__main__": main()

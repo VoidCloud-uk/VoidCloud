@@ -3,9 +3,11 @@
 # If the new version doesn't start, the previous one is put back.
 set -eu
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
-APP=${VOIDCLOUD_APP:-/opt/voidcloud} UNITS="voidcloud.service voidapp@.service voidcloud-helper@.service voidcloud-health.timer voidcloud-netdrive.service voidcloud-torrents.service voidcloud-tv.service voidcloud-vpn.service voidcloud-adblock.service voidcloud-tailscale.service voidcloud-netbird.service voidcloud-memory.service"
+APP=${VOIDCLOUD_APP:-/opt/voidcloud} UNITS="voidcloud.service voidapp@.service voidcloud-helper@.service voidcloud-health.timer voidcloud-netdrive.service voidcloud-torrents.service voidcloud-tv.service voidcloud-vpn.service voidcloud-adblock.service voidcloud-tailscale.service voidcloud-netbird.service voidcloud-memory.service voidcloud-firewall.service"
+MYCLOUD=; [ ! -f /etc/wdmycloud-release ] || MYCLOUD=1  # there VoidCloud is the system. On any other computer it keeps to its own things
+stop() { echo "$1" >&2; exit 1; }
 
-step() { echo "STEP $1 $2"; }  # percent and text, drawn as a bar by the void command
+step() { if [ -n "${VOIDCLOUD_BY_HAND:-}" ]; then printf '%4s%%  %s\n' "$1" "$2"; else echo "STEP $1 $2"; fi; }  # percent and text, drawn as a bar by the void command
 
 put_units() { for u in $UNITS; do [ ! -f "$1/$u" ] || install -m 644 "$1/$u" /etc/systemd/system/; done; systemctl daemon-reload; }
 healthy() {
@@ -31,13 +33,25 @@ if [ "${1:-}" = back ]; then
 fi
 
 step 10 "Checking the box"
-[ -f /etc/wdmycloud-release ] || { echo "this is not the VoidCloud Debian image" >&2; exit 1; }
-mountpoint -q /srv/data || { echo "the data disk is not mounted at /srv/data" >&2; exit 1; }
+if [ -n "$MYCLOUD" ]; then mountpoint -q /srv/data || stop "the data disk is not mounted at /srv/data"
+else
+	command -v apt-get >/dev/null && command -v dpkg-query >/dev/null || stop "VoidCloud needs Debian, or a system made from it such as Ubuntu or Raspberry Pi OS"
+	[ -d /run/systemd/system ] || stop "VoidCloud needs systemd, which does not run here"
+	missing=; for p in python3 nftables iproute2 openssh-client smartmontools util-linux ca-certificates dbus; do [ "$(dpkg-query -W -f '${Status}' $p 2>/dev/null)" = "install ok installed" ] || missing="$missing $p"; done
+	if [ -n "$missing" ]; then
+		step 14 "Getting$missing"; export DEBIAN_FRONTEND=noninteractive
+		{ apt-get -q -o DPkg::Lock::Timeout=120 update && apt-get -q -y -o DPkg::Lock::Timeout=120 --no-install-recommends install $missing; } >&2 || stop "Debian could not install$missing, so nothing was changed"
+	fi
+	python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || stop "This system is too old. VoidCloud needs Debian 12, Ubuntu 22.04 or newer"
+	if [ ! -d $APP ] && [ -n "$(ss -Hltn 'sport = :80')" ]; then stop "Something else on this computer already uses port 80, such as a web server. VoidCloud needs that port. Nothing was changed"; fi
+	nft -c -f firewall.nft || stop "The firewall of this system does not work with VoidCloud. Nothing was changed"
+fi
 # --- one-time setup ---
 step 25 "Preparing folders and firewall"
 id voidapp >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin voidapp
 install -d -m 755 /srv/data/voidcloud /srv/data/voidcloud/apps; install -d -m 700 /etc/voidcloud
 [ -s /etc/voidcloud/token ] || (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/voidcloud/token)
+mycloud_rules() {
 if ! grep -q 9001-9099 /etc/nftables.conf; then
 	sed 's/tcp dport { 22, 80, 873 } accept/tcp dport { 22, 80, 873, 9001-9099 } accept/' /etc/nftables.conf > /etc/nftables.conf.new
 	grep -q 9001-9099 /etc/nftables.conf.new || { echo "could not update the firewall rules" >&2; exit 1; }
@@ -59,12 +73,28 @@ if ! grep -q 'voidcloud gate' /etc/nftables.conf; then  # apps are reached throu
 	if nft -c -f /etc/nftables.conf.new; then cat /etc/nftables.conf.new > /etc/nftables.conf; nft -f /etc/nftables.conf; else echo "The extra lock around apps could not be added. Everything else works without it." >&2; fi
 	rm -f /etc/nftables.conf.new
 fi
-if [ ! -f /etc/systemd/journald.conf.d/voidcloud.conf ]; then  # messages from before a power cut stay readable, so System, Problems can show what happened
+if grep -q '873, 8080, 9001' /etc/nftables.conf; then sed -i 's/873, 8080, 9001/873, 9001/' /etc/nftables.conf; nft -f /etc/nftables.conf; fi  # port of the first version
+}
+if [ -n "$MYCLOUD" ]; then mycloud_rules
+else
+	[ -f /etc/voidcloud/firewall.nft ] || install -m 600 firewall.nft /etc/voidcloud/firewall.nft
+	nft -f /etc/voidcloud/firewall.nft
+	if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then  # it would keep everyone out
+		for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do ufw allow from $n to any port 80,9001:9099 proto tcp comment VoidCloud >&2; ufw allow from $n to any port 5353 proto udp comment VoidCloud >&2; done
+		echo "Your firewall ufw now lets your home network reach VoidCloud. For the network drive, open port 445 there yourself." >&2
+	fi
+	if [ "$(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo)" -gt 900000 ]; then  # the limits in the units are for a box with 256 MB
+		for u in voidapp@ voidcloud-torrents voidcloud-adblock; do
+			mkdir -p /etc/systemd/system/$u.service.d
+			printf '# Written by VoidCloud: more room than on a small box\n[Service]\nLimitDATA=infinity\nLimitSTACK=8M\nTasksMax=1024\nMemoryMax=60%%\n' > /etc/systemd/system/$u.service.d/room.conf
+		done
+	fi
+fi
+if [ -n "$MYCLOUD" ] && [ ! -f /etc/systemd/journald.conf.d/voidcloud.conf ]; then  # messages from before a power cut stay readable, so System, Problems can show what happened
 	{ mkdir -p /etc/systemd/journald.conf.d /var/log/journal && printf '[Journal]\nStorage=persistent\nSystemMaxUse=60M\nSyncIntervalSec=60s\n' > /etc/systemd/journald.conf.d/voidcloud.conf && systemctl restart systemd-journald && journalctl --flush; } || echo "Messages from before a restart will not be kept. Everything else works without it." >&2
 fi
-if grep -q '873, 8080, 9001' /etc/nftables.conf; then sed -i 's/873, 8080, 9001/873, 9001/' /etc/nftables.conf; nft -f /etc/nftables.conf; fi  # port of the first version
 if [ "$(cat /etc/hostname)" = wdmycloud ]; then echo voidcloud > /etc/hostname; hostname voidcloud; sed -i 's/^127\.0\.1\.1 wdmycloud$/127.0.1.1 voidcloud/' /etc/hosts; fi
-printf '\n  VoidCloud  -  open http://%s/ to control this box\n  files and apps: /srv/data/voidcloud\n\n' "$(hostname -I | cut -d' ' -f1)" > /etc/motd
+printf '\n  VoidCloud  -  open http://%s/ to control this box\n  files and apps: /srv/data/voidcloud\n\n' "$(hostname -I | cut -d' ' -f1)" > /etc/voidcloud/hello; [ -z "$MYCLOUD" ] || cat /etc/voidcloud/hello > /etc/motd
 if [ -e /etc/systemd/system/nas-status.service ]; then  # the ready-made status page, replaced by ours
 	systemctl disable --now nas-status >&2; rm -f /etc/systemd/system/nas-status.service /usr/local/bin/nas-status.py /usr/local/bin/nas-status.html
 fi
@@ -79,8 +109,10 @@ if [ -d $APP ]; then
 	mv $APP $APP.old
 fi
 mv $APP.new $APP; put_units $APP
+mkdir -p /usr/local/bin; install -m 755 $APP/voidcloud.sh /usr/local/bin/voidcloud
+[ -n "$MYCLOUD" ] || systemctl enable -q voidcloud-firewall
 step 60 "Restarting VoidCloud"
-for d in /var /var/log /srv /etc/smartd.d; do  # these came from the first disk image with an owner that doesn't exist
+[ -z "$MYCLOUD" ] || for d in /var /var/log /srv /etc/smartd.d; do  # these came from the first disk image with an owner that doesn't exist
 	[ "$(stat -c %u $d 2>/dev/null)" != 1001 ] || getent passwd 1001 > /dev/null || chown root:root $d
 done
 systemctl enable -q voidcloud-memory && systemctl restart voidcloud-memory || echo "Compressed memory did not start. Everything else works without it." >&2
@@ -96,4 +128,4 @@ if [ -e /etc/systemd/system/voidcloud-disk.timer ]; then  # replaced by voidclou
 	systemctl disable --now voidcloud-disk.timer >&2; rm -f /etc/systemd/system/voidcloud-disk.timer /etc/systemd/system/voidcloud-disk.service; systemctl daemon-reload
 fi
 systemctl enable -q voidcloud-health.timer; systemctl restart voidcloud-health.timer
-echo "VOIDCLOUD_TOKEN=$(cat /etc/voidcloud/token)"
+[ -n "${VOIDCLOUD_BY_HAND:-}" ] || echo "VOIDCLOUD_TOKEN=$(cat /etc/voidcloud/token)"

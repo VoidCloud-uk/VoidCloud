@@ -1,0 +1,20 @@
+# Written by VoidCloud, for computers that have a firewall of their own or none. Only VoidCloud's ports are looked after here:
+# home networks may reach them, the internet may not. Everything else on this computer stays as it is.
+table inet voidcloud
+delete table inet voidcloud
+table inet voidgate
+delete table inet voidgate
+table ip voidvpn
+delete table ip voidvpn
+table inet voidcloud {
+	set private { type ipv4_addr; flags interval; elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } }
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+		iif "lo" accept
+		ct state established,related accept
+		ip saddr @private tcp dport { 80, 9001-9099 } accept
+		tcp dport { 80, 9001-9099 } drop
+	}
+	chain forward { type filter hook forward priority filter - 5; policy accept; }
+}
+table inet voidgate { chain guard { type filter hook output priority 0; policy accept; tcp dport 19001-19099 meta skuid != 0 drop comment "voidcloud gate"; }; }

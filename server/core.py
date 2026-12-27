@@ -109,7 +109,7 @@ class Cloud:
                 self.routes += found; self.modules.append(mod)
             except Exception as e: self.broken.append(p.stem); print(f"module {p.stem} did not load:\n{traceback.format_exc()}", file=sys.stderr, flush=True); self.problems.add("VoidCloud", f"The part {p.stem} did not start: {type(e).__name__}: {e}", traceback.format_exc())
         self.modules.sort(key=lambda m: (m.order, m.id))
-        self.static, self.web_state = {}, None; self.load_web()
+        self.static, self.web_state, self.used = {}, None, time.monotonic(); self.load_web()
     def load_web(self):
         """Keeps the page in memory. Every address in it gets ?v=VERSION, so browsers never have to ask for an unchanged file again."""
         found = sorted(p for p in (HERE / "web").rglob("*") if p.suffix in KINDS); state = [(str(p), p.stat().st_mtime_ns) for p in found]
@@ -143,6 +143,7 @@ class Cloud:
             if not user: raise Error(401, "please log in")
             if (method, path) == ("GET", "/modules"): self.box.warm(); return self.menu(user)
             if not match: raise Error(404, "not found")
+            if user.session != "key": self.used = time.monotonic()  # someone is at the page
             if match[2] == "admin" and not user.admin: raise Error(403, "only an admin can do that")
         return match[0](Request(handler, query, user), *match[1])
 

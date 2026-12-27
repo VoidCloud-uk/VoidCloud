@@ -45,7 +45,7 @@ async function safety(box) {
 }
 
 export default async function (view, ctx) {
-  view.append(head("My account"), el("p", { className: "dim", textContent: `${session.user}, ${session.admin ? "admin" : "member"}` }), group("Looks", choose("Theme", "theme", { dark: "Dark", light: "Light", device: "Automatic" }), choose("Colour", "accent", { amber: "Amber", blue: "Blue", green: "Green", pink: "Pink", violet: "Violet", teal: "Teal", red: "Red" }, true)));
+  view.append(head("My account"), el("p", { className: "dim", textContent: `${session.user}, ${session.admin ? "admin" : "member"}` }), ...(session.user ? [el("div", { className: "row" }, button("Log out", () => document.getElementById("logout").click()))] : []), group("Looks", choose("Theme", "theme", { dark: "Dark", light: "Light", device: "Automatic" }), choose("Colour", "accent", { amber: "Amber", blue: "Blue", green: "Green", pink: "Pink", violet: "Violet", teal: "Teal", red: "Red" }, true)));
   if (session.user) { const box = el("div"); view.append(box); await safety(box); }
   const net = el("div"), part = section("Network drive", net); part.hidden = true; view.append(part); part.hidden = !await drive(net);
 }

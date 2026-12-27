@@ -7,7 +7,7 @@ from core import HERE, Error, Module, route
 from gate import INNER
 
 COLORS = {"blue": (0, 0, 1), "green": (0, 1, 0), "red": (1, 0, 0), "white": (1, 1, 1), "purple": (1, 0, 1), "yellow": (1, 1, 0), "cyan": (0, 1, 1)}
-FIRST = {"light": {"on": True, "color": "blue", "style": "steady", "night": False, "from": 22, "to": 7}, "push": "", "auto": False, "saver": True}
+FIRST = {"light": {"on": True, "color": "blue", "style": "steady", "night": False, "from": 22, "to": 7}, "push": "", "auto": False, "saver": True, "self": True}
 # What the light says besides "fine": why -> (colour, how)
 SAYS = {"finding": ("white", "fast"), "done": ("green", "fast"), "busy": ("yellow", "blink"), "backup": ("cyan", "blink"), "offline": ("purple", "blink"), "trouble": ("red", "blink")}
 RETRY = (300, 1800, 7200)  # seconds after which an app that keeps stopping is started once more
@@ -58,7 +58,7 @@ class Care(Module):
         n = 0; self.evidence()
         while True:
             time.sleep(5); n += 1
-            for every, fn in ((12, self.look), (1, self.shine), (12, self.push_apps), (60, self.alive), (120, self.update_apps), (120, self.save_memory)):
+            for every, fn in ((12, self.look), (1, self.shine), (12, self.push_apps), (60, self.alive), (120, self.update_apps), (120, self.update_self), (120, self.save_memory)):
                 if n % every: continue
                 try: fn()
                 except Exception as e: print(f"care, {fn.__name__}:", repr(e), flush=True)
@@ -105,6 +105,9 @@ class Care(Module):
             d = apps.describe(n)
             if d["update"] and n not in used and self.box.app_states([n])[n]["state"] != "failed": rest = apps.asleep(n); off = not rest and self.box.app_states([n])[n]["state"] == "stopped"; apps.install(SimpleNamespace(json=lambda n=n: {"name": n}), d["library"]); off and apps.turn_off(n); self.note(f"{d['title'] or n} was updated", "good")
 
+    def update_self(self):
+        s = self.cloud.module("system"); s and s.keep_up(self.set["self"])
+
     def save_memory(self):
         """Idle programs make room for others, but only once it gets tight: squeezing costs a little time too."""
         m = self.box.memory_now()
@@ -136,6 +139,7 @@ class Care(Module):
     def shine(self, now=None):
         with self.beam: self.shine_(now)
     def shine_(self, now):
+        if not self.box.has_light(): return
         c, how, _ = self.wanted(now); t = time.monotonic()
         if (c, how) == self.shown or (self.light_error and t - self.light_at < 600): return
         self.light_at = t; self.write("light.json", {"rgb": COLORS[c], "how": how})
@@ -167,14 +171,14 @@ class Care(Module):
         c, how, why = self.wanted(); n = self.ntfy()
         try: me = self.box.network()[0] if n else ""
         except (Error, OSError, AttributeError): me = ""
-        return {**self.set, "ntfy": {"name": n, "port": self.cloud.module("apps").port(n), "at": me} if n else None, "colors": list(COLORS), "says": {k: v for k, v in SAYS.items() if k != "finding"}, "now": {"color": c, "how": how, "why": why, "error": self.light_error}, "clock": time.strftime("%H:%M"), "troubles": self.troubles, "saved": self.box.job_result("squeeze")}
+        return {**self.set, "ntfy": {"name": n, "port": self.cloud.module("apps").port(n), "at": me} if n else None, "colors": list(COLORS), "says": {k: v for k, v in SAYS.items() if k != "finding"}, "now": {"color": c, "how": how, "why": why, "error": self.light_error}, "clock": time.strftime("%H:%M"), "troubles": self.troubles, "lamp": self.box.has_light(), "saved": self.box.job_result("squeeze")}
     @route("PUT", "/care")
     def change(self, req):
         """{"light": {...}, "auto": true}: only what changes"""
         d = req.json(); l = d.get("light", {}); hour = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 24
         ok = {"on": lambda v: isinstance(v, bool), "night": lambda v: isinstance(v, bool), "color": lambda v: isinstance(v, str) and v in COLORS, "style": lambda v: v in ("steady", "drive"), "from": hour, "to": hour}
-        if set(d) - {"light", "auto", "saver"} or not isinstance(l, dict) or not all(isinstance(d.get(k, False), bool) for k in ("auto", "saver")) or any(k not in ok or not ok[k](v) for k, v in l.items()): raise Error(400, "that setting doesn't exist")
-        with self.lock: self.set["light"].update(l); self.set.update({k: d[k] for k in ("auto", "saver") if k in d}); self.write("care.json", self.set); self.light_error = ""
+        if set(d) - {"light", "auto", "saver", "self"} or not isinstance(l, dict) or not all(isinstance(d.get(k, False), bool) for k in ("auto", "saver", "self")) or any(k not in ok or not ok[k](v) for k, v in l.items()): raise Error(400, "that setting doesn't exist")
+        with self.lock: self.set["light"].update(l); self.set.update({k: d[k] for k in ("auto", "saver", "self") if k in d}); self.write("care.json", self.set); self.light_error = ""
         return self.show(req)
     @route("POST", "/care/squeeze")
     def squeeze(self, req): return self.box.job("squeeze")

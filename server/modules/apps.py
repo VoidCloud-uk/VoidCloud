@@ -76,7 +76,7 @@ def explain(log, code):
         (r"Cannot find (?:module|package) '([^'./][^']*)'", 'It needs the package "{}". Run npm install on your computer, then upload the project again together with its node_modules folder.', "code"),
         (r"Cannot find module '([^']+)'", "It looks for a file that is not there: {}", "code"),
         (r"cannot start \S+: Exec format error|wrong ELF class|Exec format error", "This program was built for another kind of computer. It has to be built for Linux ARMv7.{}", "code"),
-        (r"(GLIBC_\S+)' not found", "This program was built for a newer or different Linux ({}). Build it for Debian 13 on ARMv7, or as a static program.", "code"),
+        (r"(GLIBC_\S+)' not found", "This program was built for a newer or different Linux ({}). Build it for the Debian of this box, or as a static program.", "code"),
         (r"KeyError: '([A-Z][A-Z0-9_]*)'", 'It needs a setting named {}. Add it under Settings, in "Your own variables".', "settings"),
         (r"Address already in use|EADDRINUSE", "It tried to use a port that is taken. Your code should use the number in the PORT variable.", "code"),
         (r"^MemoryError|Cannot allocate memory|heap out of memory", "It ran out of memory. Apps here can use about 160 MB.", ""),
@@ -334,7 +334,7 @@ class Apps(Module):
         for f in d.get("settings") if isinstance(d.get("settings"), list) else ():
             if isinstance(f, dict) and isinstance(f.get("key"), str) and KEY.fullmatch(f["key"]) and f["key"] not in RESERVED:
                 fields.append({"key": f["key"], "label": text(f.get("label"), 80) or f["key"], "help": text(f.get("help"), 300), "type": f["type"] if f.get("type") in ("password", "number") else "text", "default": str(f.get("default", ""))[:500], "required": f.get("required") is True})
-        return {"title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60)}
+        return {"title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60), "fits": not isinstance(d.get("machines"), list) or self.box.machine() in d["machines"]}
     def write_env(self, n, port):
         """Settings reach the app as environment variables. Only root can read the file."""
         app = self.root / n; values = {**{f["key"]: f["default"] for f in self.about(app / "code")["settings"]}, **self.read(app / "settings.json"), "PORT": str(port + INNER), "DATA_DIR": str(app / "data"), "VOIDCLOUD_KEY": self.key(n) or secrets.token_urlsafe(24)}
@@ -734,6 +734,7 @@ class Apps(Module):
         """Install, or update when an app of this kind already has the name. Data and settings are kept. With "new": true it is always a new app."""
         src = self.shelf.at / i
         if not NAME.fullmatch(i) or not (src / "voidcloud.json").is_file(): raise Error(404, "no such app in the library")
+        if not self.about(src)["fits"]: raise Error(409, "this app is not made for this kind of computer yet")
         d = req.json(); n = d.get("name", i); values = d.get("settings", {})
         if not isinstance(n, str) or not isinstance(values, dict): raise Error(400, "expected a name and settings")
         if self.about(src)["one"] and (have := [x for x in self.names() if (x != n or d.get("new") is True) and self.read(self.root / x / "source.json").get("library") == i]): raise Error(409, f"you have this one already: {self.shown(have[0]) or have[0]}")

@@ -86,7 +86,7 @@ Add an icon for the menu in `server/web/icons.js`, under the module's name.
 
 The ready-made apps are a project of their own, [apps](https://github.com/VoidCloud-uk/apps). Each is a folder with three files:
 
-- `voidcloud.json`: `title`, `about`, `version` and `settings`. Raise `version` when you change the app, and installed copies offer an update.
+- `voidcloud.json`: `title`, `about`, `version` and `settings`. Raise `version` when you change the app, and installed copies offer an update. `machines`: only if the app runs on some computers only, such as `["armv7"]`. The others are `arm64` and `x86_64`.
 - `main.py`: the server part, using `kit.py`.
 - `app.js`: the page, using the same pieces as above from `/kit/ui.js`.
 

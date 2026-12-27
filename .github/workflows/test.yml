@@ -1,0 +1,37 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: git clone -q --depth 1 https://github.com/VoidCloud-uk/apps
+      - run: sh tests/run.sh > log 2>&1 || { cat log; echo "::error::$(grep -aE '^(FAIL|ERROR|[A-Za-z]*Error)' log | head -30 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [ubuntu-24.04, ubuntu-24.04-arm]
+        system: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Start a fresh ${{ matrix.system }}
+        run: |
+          printf 'FROM ${{ matrix.system }}\nRUN apt-get update -q && apt-get install -qy systemd systemd-sysv dbus curl util-linux\nCMD ["/sbin/init"]\n' | docker build -q -t box -
+          docker run -d --name box --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" box
+          sleep 5; docker exec box systemctl is-system-running --wait || true
+      - name: Install VoidCloud
+        run: docker exec -w /src/server -e VOIDCLOUD_BY_HAND=1 box sh install.sh > log 2>&1 && cat log || { cat log; echo "::error::$(tail -25 log | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+      - name: Try everything
+        run: docker exec box python3 /src/tests/onbox.py /src/server
