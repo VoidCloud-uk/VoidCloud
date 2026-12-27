@@ -1,11 +1,11 @@
 {
- "version": "2.27.0",
- "sum": "6dace2b3b2975368e0ec62e6a0149668176018b9e3333b6d2cfeb451346e7964",
- "stamp": 1798408839646,
- "title": "A proper music player",
+ "version": "2.28.0",
+ "sum": "4f901d006108e21ecb07d56aa19491d9aa26bb567933c0d4946b0582130b9520",
+ "stamp": 1798409455187,
+ "title": "Covers by themselves",
  "points": [
-  "Music is rebuilt: songs, albums, artists, playlists and favourites each have their own page, with big covers and one press to play",
-  "Songs show their length, albums their year, and the three dots do the rest: play next, add to a playlist, go to the album",
-  "Buttons, corners and links look the same on every page"
+  "Music without a cover gets one by itself, from the free database MusicBrainz. It only gets the names of artists, albums and songs",
+  "Turn it off under Music, three dots, Covers. A wrong cover can be taken off, and your own cover.jpg always wins",
+  "Home, Files, Apps, Music and My account now have the clear boxes of Manage the box"
  ]
 }
