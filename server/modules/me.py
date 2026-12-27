@@ -1,5 +1,5 @@
 """Logging in, and your own account."""
-import base64, secrets, time
+import base64, ipaddress, secrets, time
 from core import Error, Module, route
 
 
@@ -58,10 +58,10 @@ class Me(Module):
         n = self.sure(req, d); return {"name": n, "password": self.accounts.add_key(n, label)}
     @route("DELETE", "/me/keys/{id}", access="user")
     def drop_key(self, req, k): self.accounts.drop_key(self.person(req), k); return {"ok": True}
-    @route("POST", "/setup")
+    @route("POST", "/setup", access="public")
     def setup(self, req):
-        """Create the first account. Only the box's own key can do this, and only once."""
-        if req.user.session != "key" or self.accounts.users: raise Error(403, "VoidCloud is already set up")
+        """Create the first account, once. It takes the box's own key, or on a freshly written drive someone at home."""
+        if self.accounts.users or not (req.user and req.user.session == "key") and not (self.box.fresh() and not req.outside and ipaddress.ip_address(req.ip).is_private): raise Error(403, "VoidCloud is already set up")
         d = req.json(); name = d.get("name"); self.accounts.add(name, d.get("password"), True); return {"token": self.accounts.open(name, req.ip, req.handler.headers.get("User-Agent", "")[:300], req.outside)}
     @route("POST", "/logout", access="user")
     def logout(self, req):

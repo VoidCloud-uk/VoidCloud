@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tries a VoidCloud that is really installed, on the computer it runs on: sudo python3 tests/onbox.py SERVER_FOLDER
 Only for a computer you can throw away: it makes accounts, installs apps, breaks an update on purpose and removes VoidCloud at the end."""
-import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import concurrent.futures, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 SRC = pathlib.Path(sys.argv[1]).resolve(); TOKEN = pathlib.Path("/etc/voidcloud/token").read_text().strip(); began = time.time(); bad = []
 
 def ask(method, path, body=None, token=TOKEN, base="http://127.0.0.1", timeout=120):
@@ -33,11 +33,12 @@ ok("a stranger gets nothing", ask("GET", "/system", token="")[0] == 401)
 rules = sh("nft list ruleset").stdout; ok("the firewall", "table inet voidcloud" in rules and "voidcloud gate" in rules, rules)
 c, d = ask("PUT", "/files?path=mine/hello.txt", {"hello": "there"}, me); ok("a file goes in", c == 200, d); c, d = ask("GET", "/files?path=mine", token=me); ok("and is there", c == 200 and "hello.txt" in json.dumps(d), d)
 
-def app(name, words, wait=150):
+BIG = {"jellyfin": ("jellyfin", ("jellyfin",), 400), "gitea": ("gitea", ("gitea",), 400), "code": ("code", ("vscode", "code-server"), 400), "stirling": ("stirling", ("stirling",), 500), "nodered": ("nodered", ("node-red",), 500), "octoprint": ("octoprint", ("octoprint",), 500), "zigbee": ("zigbee", ("zigbee",), 300)}
+def app(name, words, wait=60):
     c, d = ask("POST", f"/library/{name}/install", {"name": name}, me, timeout=400); 
     if not ok(f"{name}: installed", c == 200, d): return
     def there(): a = next(a for a in ask("GET", "/apps")[1]["apps"] if a["name"] == name); return a if a["state"] == "running" else None
-    a = until(there, 120)
+    a = until(there, max(wait, 120))
     if not ok(f"{name}: runs", a, sh(f"journalctl -u voidapp@{name} -n 40 --no-pager -o cat").stdout): return
     def page():
         """The way a person gets in: VoidCloud hands out a ticket, and the door gives a cookie for it."""
@@ -47,18 +48,29 @@ def app(name, words, wait=150):
     r = sh(f"curl -s --max-time 6 http://127.0.0.1:{a['port']}/").stdout.lower(); ok(f"{name}: a stranger is stopped at the door", "log in" in r or "voidcloud" in r, r[:800])
     x = sh(f"setpriv --reuid=65534 --regid=65534 --clear-groups curl -s --max-time 4 http://127.0.0.1:{a['port'] + 10000}/"); ok(f"{name}: no way around the door", x.returncode != 0, x.stdout[:300])
 shelf = ask("GET", "/library")[1]; ok("the store is filled from GitHub", len(shelf["apps"]) > 10 and not shelf["error"], shelf.get("error")); print("      not for this computer:", [a["id"] for a in shelf["apps"] if not a["fits"]])
-app("radio", ("<title>radio",)); app("ntfy", ("ntfy web",)); app("navidrome", ("<title>navidrome",))
+together = concurrent.futures.ThreadPoolExecutor(8); jobs = []
+def soon(f, *a): jobs.append(together.submit(f, *a))
+def joined():
+    for j in jobs: j.result()
+    jobs.clear()
+FEW = [a[7:].split(",") for a in sys.argv if a.startswith("--only=")]  # just these apps, for the tests of the apps project
+if FEW:
+    for a in FEW[0]: soon(app, *BIG[a])
+    joined(); print(f"These did not work: {', '.join(bad)}" if bad else "Everything works."); sys.exit(bool(bad))
+for a in (("radio", ("<title>radio",)), ("ntfy", ("ntfy web",)), ("navidrome", ("<title>navidrome",))): soon(app, *a)
 if "--quick" not in sys.argv:
     def tool(t):
         ask("POST", "/tools/" + t); x = until(lambda: next((x for x in ask("GET", "/tools")[1]["tools"] if x["id"] == t and (x["ready"] or x.get("error"))), None), 400); ok(f"Debian gives us {t}", x and x["ready"], x)
-    tool("php"); app("dokuwiki", ("dokuwiki",)); app("kanboard", ("kanboard",)); app("freshrss", ("freshrss", "almost there"))
+    tool("php")
+    for a in (("dokuwiki", ("dokuwiki",)), ("kanboard", ("kanboard",)), ("freshrss", ("freshrss", "almost there"))): soon(app, *a)
+    joined()
     c, d = ask("POST", "/extras/netdrive/on", {}, me); ok("the network drive is being turned on", c == 200, d)
     def drive():
         try: socket.create_connection(("127.0.0.1", 445), 2).close(); return True
         except OSError: return False
     ok("the network drive answers", until(drive, 300), ask("GET", "/extras")[1]); ok("and strangers are kept out of it", until(lambda: "tcp dport 445 drop" in sh("nft list table inet voidcloud").stdout, 60), sh("nft list table inet voidcloud").stdout)
 
-up = lambda: until(lambda: ask("GET", "/health", token="")[0] == 200, 60)
+joined(); up = lambda: until(lambda: ask("GET", "/health", token="")[0] == 200, 60)
 r = sh("sh install.sh", cwd=SRC, timeout=600); ok("installing it again is an update", r.returncode == 0 and up() and ask("GET", "/system/release")[1]["previous"], r.stdout + r.stderr); ok("the account is still there", ask("GET", "/system", token=me)[0] == 200)
 with tempfile.TemporaryDirectory(dir="/var/tmp") as t:
     sick = pathlib.Path(t) / "sick"; shutil.copytree(SRC, sick); (sick / "core.py").write_text("this is not Python\n"); r = sh("sh install.sh", cwd=sick, timeout=600)

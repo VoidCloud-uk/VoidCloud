@@ -1,6 +1,16 @@
 {
  "versions": [
   {
+   "version": "2.25.0",
+   "title": "Bigger apps, USB, and one button",
+   "points": [
+    "Update everything: one button under System gets VoidCloud and all its apps from GitHub",
+    "Apps can use what you plug into USB, such as a Zigbee stick, a 3D printer or a camera. Choose it in the app's settings",
+    "The store knows how strong this computer is, and shows what it can run first",
+    "On a drive with VoidCloud ready on it, the first person at home makes the first account"
+   ]
+  },
+  {
    "version": "2.24.0",
    "title": "For every Debian computer",
    "points": [

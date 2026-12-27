@@ -2,9 +2,9 @@
 
 A module is one feature: a Python file for the work and a JavaScript file for its page. VoidCloud finds both by name and adds the page to the menu.
 
-    ./void new-module notes     creates server/modules/notes.py and server/web/pages/notes.js
+    cp examples/module/notes.py server/modules/
+    cp examples/module/notes.js server/web/pages/
     python3 tests/demo.py       try it on your computer
-    ./void update               put it on the box
 
 If a module has a mistake that stops it loading, the others keep working and the page says which one failed.
 

@@ -135,7 +135,7 @@ class Cloud:
     def menu(self, user):
         return {"modules": [{"id": m.id, "title": m.title, "group": m.group} for m in self.modules if m.page and (user.admin or m.access == "user")], "broken": self.broken if user.admin else [], "user": user.name, "admin": user.admin, "key": user.session == "key", "setup": not self.accounts.users}
     def dispatch(self, method, path, query, handler, user):
-        if (method, path) == ("GET", "/health"): return {"ok": True, "setup": not self.accounts.users, "page": self.static["/"]["v"]}
+        if (method, path) == ("GET", "/health"): return {"ok": True, "setup": not self.accounts.users, "open": not self.accounts.users and self.box.fresh(), "page": self.static["/"]["v"]}
         match = None
         for m, rx, fn, access, _ in self.routes:
             if m == method and (hit := rx.fullmatch(path)): match = (fn, [unquote(g) for g in hit.groups()], access); break

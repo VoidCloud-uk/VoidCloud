@@ -4,7 +4,7 @@ import grp, json, os, pwd, re, shlex, shutil, signal, socket, struct, subprocess
 from collections import deque
 from pathlib import Path
 from core import Error
-import bus, drives
+import bus, drives, usb
 
 HERE, RUN = Path(__file__).resolve().parent, Path("/run/voidcloud")
 SERVICES = {"voidcloud": "VoidCloud", "ssh": "Remote login (SSH)", "nftables": "Firewall", "voidcloud-firewall": "Firewall", "smartmontools": "Drive monitoring", "chrony": "Clock", "rsync": "Rsync backups"}
@@ -90,6 +90,9 @@ class Linux:
     def has_tool(self, t):
         if t == "radicale": return all(Path("/usr/lib/python3/dist-packages", p).is_dir() for p in ("radicale", "vobject"))
         if t == "php": return bool(shutil.which("php")) and any(Path("/usr/lib/php").glob("*/gmp.so")) and any(Path("/usr/lib/php").glob("*/pdo_sqlite.so"))
+        if t == "mqtt": return os.path.exists("/usr/sbin/mosquitto")
+        if t == "media": return any(Path("/usr/lib").glob("*/libicuuc.so.*")) and any(Path("/usr/lib").glob("*/libfontconfig.so.1"))
+        if t == "git": return bool(shutil.which("git"))
         return bool(shutil.which({"node": "node", "kiwix": "kiwix-serve"}[t])) if t in ("node", "kiwix") else any(Path(p).is_dir() for p in ("/usr/lib/python3/dist-packages/pip", "/usr/local/lib/python3/dist-packages/pip"))
     def app_start(self, n):
         self.ctl("reset-failed", f"voidapp@{n}", check=False)
@@ -167,6 +170,9 @@ class Linux:
         except (OSError, ValueError): return 0
     def has_light(self): return Path("/sys/class/leds/rgb:status").is_dir()
     def machine(self): return machine()
+    def strength(self): return {"memory": self._mem()["total"], "cores": os.cpu_count() or 1}
+    def plugged(self): return usb.devices()
+    def fresh(self): return os.path.exists("/etc/voidcloud/fresh")  # started from one of our ready-made drives: the first person at home makes the first account
     def power(self, what): self.ctl("--no-block", "reboot" if what == "restart" else "poweroff")
     def again(self): os.kill(os.getpid(), signal.SIGTERM)  # main.py says goodbye, and systemd starts it again
 
@@ -328,6 +334,7 @@ class Demo:
         if action == "light": self.lit = True; return {}
         if action == "squeeze": return {"at": int(time.time()), "squeezed_mb": 31, "programs": 4, "free_before": 98, "free_after": 124, "kept_mb": 52, "into_mb": 19}
         if action.startswith("tailscale-"): self.asked = self.asked or action == "tailscale-login"; return {"state": "running", "login": "", "addresses": ["100.101.102.103"], "name": "voidcloud.example.ts.net", "allowed": False, "devices": [{"name": "phone", "system": "iOS", "online": True, "address": "100.101.102.104"}]} if self.asked else {"state": "login", "login": "", "addresses": [], "name": "", "allowed": False, "devices": []}
+        if action.startswith("usb-"): self.done.append(action); return {"changed": False, "nodes": []}
         self.done.append(action)
         if action.startswith("extra-on-"): self.on.add(action[9:])
         if action.startswith("tool-"): self.on.add(action[5:])
@@ -348,6 +355,9 @@ class Demo:
     def last_stamp(self): return 0
     def has_light(self): return True
     def machine(self): return "armv7"
+    def strength(self): return {"memory": 228, "cores": 2}
+    def fresh(self): return False
+    def plugged(self): return [{"id": "10c4:ea60:demo", "name": "Sonoff Zigbee 3.0 USB Dongle Plus", "kind": "serial", "nodes": ["/dev/ttyUSB0"], "raw": "/dev/bus/usb/001/004"}]
     def power(self, what): self.done.append(what)
     def again(self): self.done.append("again")
     def history(self):

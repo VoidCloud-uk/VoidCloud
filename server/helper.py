@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The only part of VoidCloud with full rights. Runs one fixed action, e.g. mount-sdb1, as voidcloud-helper@ACTION."""
-import ctypes, fcntl, grp, hashlib, ipaddress, json, os, pwd, re, shutil, socket, subprocess, sys, tarfile, tempfile, time
+import ctypes, fcntl, grp, hashlib, ipaddress, json, os, pwd, re, shutil, socket, stat, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import drives
+import drives, usb
 RUN, FILES = Path("/run/voidcloud"), Path("/srv/data/voidcloud/files")
 TYPES = {"ext4": "", "ext3": "", "btrfs": "", "vfat": ",umask=022", "exfat": ",umask=022", "ntfs": ",umask=022"}
 
@@ -362,12 +362,32 @@ def extra_on(extra):
     run("systemctl", "reset-failed", unit, ok=False); run("systemctl", "enable", "--no-reload", unit); run("systemctl", "restart", unit); time.sleep(4)
     if run("systemctl", "is-active", unit, ok=False).strip() != "active": run("systemctl", "disable", "--no-reload", "--now", unit, ok=False); raise Fail("it was installed but did not start. The log below shows why")
     firewall(extra, True); return {"message": "Ready"}
-TOOLS = {"node": ["nodejs"], "pip": ["python3-pip"], "kiwix": ["kiwix-tools"], "openssl": ["openssl"], "radicale": ["python3-radicale"], "php": ["php-cli", "php-sqlite3", "php-xml", "php-mbstring", "php-curl", "php-gd", "php-intl", "php-zip", "php-gmp"]}  # what some apps need, see modules/apps.py
+TOOLS = {"node": ["nodejs"], "pip": ["python3-pip"], "kiwix": ["kiwix-tools"], "openssl": ["openssl"], "git": ["git"], "mqtt": ["mosquitto"], "media": ["libfontconfig1", "fonts-dejavu-core"], "radicale": ["python3-radicale"], "php": ["php-cli", "php-sqlite3", "php-xml", "php-mbstring", "php-curl", "php-gd", "php-intl", "php-zip", "php-gmp"]}  # what some apps need, see modules/apps.py
 def tool(name):
     if shutil.disk_usage("/").free < 400 << 20: raise Fail("there is too little room on the system disk")
-    apt("update"); apt("-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", *TOOLS[name]); run("apt-get", "clean", ok=False)
-    if not installed(TOOLS[name]): raise Fail("it did not install. System, Technical messages says why")
+    need = list(TOOLS[name])
+    apt("update")
+    if name == "mqtt": run("systemctl", "mask", "mosquitto", ok=False)  # Debian would start one that is open to everyone. The app runs its own
+    if name == "media": need += sorted((p for p in run("apt-cache", "pkgnames", "libicu").split() if re.fullmatch(r"libicu\d+", p)), key=lambda p: int(p[6:]))[-1:]
+    apt("-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", *need); run("apt-get", "clean", ok=False)
+    if not installed(need): raise Fail("it did not install. System, Technical messages says why")
     return {"message": "Ready"}
+def usb_for(name):
+    """Lets one app use the USB devices an admin chose for it, wherever they are plugged in right now."""
+    try: want = json.loads((DATA / f"apps/{name}/usb.json").read_text())["devices"]
+    except (OSError, ValueError, KeyError): want = []
+    have = [d for d in usb.devices() if d["id"] in want]; paths = [p for d in have for p in usb.nodes(d) if stat.S_ISCHR(os.stat(p).st_mode)]; at = Path(f"/etc/systemd/system/voidapp@{name}.service.d/usb.conf"); groups = []
+    for g in ("dialout", "video", "lp", "audio", "plugdev"):
+        try: groups.append(grp.getgrnam(g).gr_name)
+        except KeyError: pass
+    for d in have:
+        if d["raw"]: os.chown(d["raw"], -1, grp.getgrnam("voidapp").gr_gid); os.chmod(d["raw"], 0o664)
+    new = usb.unit(paths, groups) if paths else ""; old = at.read_text() if at.exists() else ""
+    if new != old:
+        if new: at.parent.mkdir(exist_ok=True); at.write_text(new)
+        else: at.unlink()
+        run("systemctl", "daemon-reload")
+    return {"changed": new != old, "nodes": paths}
 def extra_off(extra):
     run("systemctl", "disable", "--no-reload", "--now", f"voidcloud-{extra}", timeout=120); firewall(extra, False)
     if extra == "netdrive": (ETC / "smbpasswd").unlink(missing_ok=True)
@@ -421,7 +441,7 @@ def release_back(): steps(["sh", str(OWN / "install.sh"), "back"], "/", {}); ret
 def save(name, data):
     RUN.mkdir(mode=0o755, exist_ok=True); tmp = RUN / f".{name}.new"; tmp.write_text(json.dumps(data)); tmp.chmod(0o644); tmp.rename(RUN / f"{name}.json")
 ACTIONS = ((rf"mount-({drives.PART})", mount), (rf"eject-({drives.DRIVE})", eject), (rf"smart-({drives.DRIVE})", smart), (rf"selftest-({drives.DRIVE})", selftest), (r"smart-all", smart_all), (r"updates-check", updates_check), (r"updates-install", updates_install),
-           *((rf"extra-{w}-({'|'.join(EXTRAS)})", fn) for w, fn in (("on", extra_on), ("off", extra_off), ("apply", extra_apply))), (rf"tool-({'|'.join(TOOLS)})", tool), (r"ports", ports), (r"knock-([0-9]{4,5})", knock), (r"vpn-status", vpn_status), (r"release", release), (r"release-back", release_back), (r"light", light), (r"squeeze", squeeze), (r"tailscale-status", tailscale_status), (r"tailscale-login", tailscale_login), (r"mesh-forget-(tailscale|netbird)", mesh_forget))
+           *((rf"extra-{w}-({'|'.join(EXTRAS)})", fn) for w, fn in (("on", extra_on), ("off", extra_off), ("apply", extra_apply))), (rf"tool-({'|'.join(TOOLS)})", tool), (r"usb-([a-z][a-z0-9-]{0,31})", usb_for), (r"ports", ports), (r"knock-([0-9]{4,5})", knock), (r"vpn-status", vpn_status), (r"release", release), (r"release-back", release_back), (r"light", light), (r"squeeze", squeeze), (r"tailscale-status", tailscale_status), (r"tailscale-login", tailscale_login), (r"mesh-forget-(tailscale|netbird)", mesh_forget))
 def main(action):
     for rx, fn in ACTIONS:
         if m := re.fullmatch(rx, action):

@@ -28,7 +28,7 @@ class Releases:
         with self.busy:
             if time.monotonic() - self.since < 5: return
             try: self.fetch(); self.error, self.looked = "", int(time.time())
-            except urllib.error.HTTPError as e: self.error = f"GitHub answered with error {e.code}. Try again later"
+            except urllib.error.HTTPError as e: self.error = "" if e.code == 404 else f"GitHub answered with error {e.code}. Try again later"
             except ValueError as e: self.error = str(e)
             except (OSError, EOFError, zlib.error, tarfile.TarError) as e: self.error = f"GitHub could not be asked: {getattr(e, 'reason', e)}. Is the internet working?"
             self.since = time.monotonic()

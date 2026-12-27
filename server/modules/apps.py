@@ -1,7 +1,8 @@
 """Upload code and run it. Each app runs in the sandbox described in voidapp@.service."""
 import base64, http.client, json, os, re, secrets, shutil, stat, tarfile, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
-import launch, store
+from types import SimpleNamespace
+import launch, store, usb
 from shelf import Shelf
 from core import HERE, Error, Module, route, safe_path
 from accounts import User
@@ -9,8 +10,8 @@ from gate import ENTER, INNER, Door, Gate, Passes
 
 MAX_UPLOAD, MAX_UNPACKED, MAX_FILES = 256 << 20, 1 << 30, 40000
 PORTS, NAME = [p for p in range(9001, 9100) if p != 9091], re.compile(r"[a-z][a-z0-9-]{0,31}")
-KEY, RESERVED = re.compile(r"[A-Z][A-Z0-9_]{0,31}"), {"PORT", "DATA_DIR", "PATH", "HOME", "VOIDCLOUD_KEY", "VOIDCLOUD_START", "VOIDCLOUD_SHIM", "VOIDCLOUD_PACKAGES", "SHARED_DIR"}
-TOOLS = {"node": ("Node.js", "For apps written in JavaScript that run on the box."), "pip": ("Python packages", "Gets the packages an app lists in its requirements.txt."), "kiwix": ("Kiwix", "Shows the books of the offline library."), "radicale": ("Radicale", "Keeps calendars and contacts in step with phones."), "php": ("PHP", "Runs FreshRSS, Kanboard and DokuWiki.")}
+KEY, RESERVED = re.compile(r"[A-Z][A-Z0-9_]{0,31}"), {"PORT", "DATA_DIR", "PATH", "HOME", "VOIDCLOUD_KEY", "VOIDCLOUD_START", "VOIDCLOUD_SHIM", "VOIDCLOUD_PACKAGES", "SHARED_DIR", "USB_DEVICE", "USB_DEVICES"}
+TOOLS = {"node": ("Node.js", "For apps written in JavaScript that run on the box."), "pip": ("Python packages", "Gets the packages an app lists in its requirements.txt."), "kiwix": ("Kiwix", "Shows the books of the offline library."), "radicale": ("Radicale", "Keeps calendars and contacts in step with phones."), "php": ("PHP", "Runs FreshRSS, Kanboard and DokuWiki."), "git": ("Git", "Keeps the history of code."), "mqtt": ("Mosquitto", "Passes messages between smart home devices."), "media": ("Fonts and languages", "What Jellyfin needs from Debian.")}
 PACKAGE = re.compile(r"[A-Za-z0-9][\w.-]{0,80}(\[[\w,-]{1,40}\])?((==|>=|<=|~=|<|>|!=)[\w.*]{1,20}(,(==|>=|<=|~=|<|>|!=)[\w.*]{1,20})*)?")
 CALLED = {"PIL": "pillow", "cv2": "opencv-python-headless", "yaml": "PyYAML", "bs4": "beautifulsoup4", "dotenv": "python-dotenv", "serial": "pyserial", "telegram": "python-telegram-bot", "discord": "discord.py", "dateutil": "python-dateutil", "Crypto": "pycryptodome", "websocket": "websocket-client", "nacl": "pynacl", "jwt": "PyJWT", "zmq": "pyzmq", "usb": "pyusb", "git": "GitPython", "sklearn": "scikit-learn", "magic": "python-magic", "socketio": "python-socketio", "paho": "paho-mqtt"}  # packages with another name than the one in the code
 NEVER = {"node_modules/.cache", ".git", "__pycache__", ".venv", "venv", ".DS_Store", "__MACOSX"}  # not needed to run anything
@@ -107,7 +108,7 @@ class Apps(Module):
     QUIET, SHORT = 900, 180  # seconds without a visitor until an app may go to sleep, and when memory is short
     ROOMY, TIGHT = 90, 45  # MB free. Above the first nothing has to sleep, so apps open at once. Below the second they sleep sooner
     def start(self):
-        self.reasons, self.mute, self.past = {}, {}, {}; self.root = self.data / "apps"; self.shelf = Shelf(self.data / "shelf"); self.root.mkdir(exist_ok=True); self.mend(); self.lock = threading.RLock(); self.getting, self.short, self.fetching = {}, {}, threading.Lock(); self.quiet, self.rules = {}, {}; self.passes = Passes(self.accounts); self.gate = Gate(self.passes, lambda: getattr(self.cloud, "port", 80))
+        self.power, self.plugs = self.box.strength(), {}; self.reasons, self.mute, self.past = {}, {}, {}; self.root = self.data / "apps"; self.shelf = Shelf(self.data / "shelf"); self.root.mkdir(exist_ok=True); self.mend(); self.lock = threading.RLock(); self.getting, self.short, self.fetching = {}, {}, threading.Lock(); self.quiet, self.rules = {}, {}; self.passes = Passes(self.accounts); self.gate = Gate(self.passes, lambda: getattr(self.cloud, "port", 80))
         for n in self.names():
             if self.key(n): self.hold(n)
         threading.Thread(target=self.watch, daemon=True).start()
@@ -300,7 +301,7 @@ class Apps(Module):
         while True:
             time.sleep(20); turn += 1
             try:
-                self.look_around(time.monotonic())
+                self.look_around(time.monotonic()); self.usb_watch()
                 if turn % 3 == 1: self.measure()
                 self.shelf.fresh(age=6 * 3600 if self.shelf.ready else 600)
             except Exception as e: print("could not look which apps are idle:", repr(e), flush=True)
@@ -334,11 +335,49 @@ class Apps(Module):
         for f in d.get("settings") if isinstance(d.get("settings"), list) else ():
             if isinstance(f, dict) and isinstance(f.get("key"), str) and KEY.fullmatch(f["key"]) and f["key"] not in RESERVED:
                 fields.append({"key": f["key"], "label": text(f.get("label"), 80) or f["key"], "help": text(f.get("help"), 300), "type": f["type"] if f.get("type") in ("password", "number") else "text", "default": str(f.get("default", ""))[:500], "required": f.get("required") is True})
-        return {"title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60), "fits": not isinstance(d.get("machines"), list) or self.box.machine() in d["machines"]}
+        pc = d["computer"] if isinstance(d.get("computer"), dict) else {}; want = {k: pc[k] for k in ("memory", "cores") if type(pc.get(k)) is int}
+        return {"computer": want, "weak": self.weak(want), "usb": d["usb"] if d.get("usb") in usb.WORDS else "", "title": text(d.get("title"), 60), "about": text(d.get("about"), 300), "version": d["version"] if isinstance(d.get("version"), int) else 0, "settings": fields, "sleep": d.get("sleep") is True, "one": d.get("one") is True, "tool": d["tool"] if d.get("tool") in TOOLS else "", "reads": text(d.get("reads"), 60), "fits": not isinstance(d.get("machines"), list) or self.box.machine() in d["machines"]}
+    def weak(self, want):
+        """What this computer is missing for an app, or nothing. A few percent of the memory always belong to the system."""
+        have = self.power
+        if have["memory"] < want.get("memory", 0) * .92: return f"Needs {self.size(want['memory'])} of memory, this computer has {self.size(have['memory'])}"
+        if have["cores"] < want.get("cores", 0): return f"Needs a processor with {want['cores']} cores, this computer has {have['cores']}"
+        return ""
+    @staticmethod
+    def size(mb): return f"{round(mb / 1000, 1):g} GB" if mb >= 950 else f"{mb} MB"
+    # --- things plugged in over USB ---
+    def usb_ids(self, n): d = self.read(self.root / n / "usb.json").get("devices"); return [x for x in d if isinstance(x, str) and usb.KEY.fullmatch(x)] if isinstance(d, list) else []
+    def usb_here(self, n): ids = self.usb_ids(n); return [d for d in self.box.plugged() if d["id"] in ids] if ids else []
+    @route("GET", "/usb")
+    def usb_list(self, req):
+        owner = {i: n for n in self.names() for i in self.usb_ids(n)}
+        return {"devices": [{**d, "word": usb.WORDS[d["kind"]], "app": owner.get(d["id"], ""), "title": owner.get(d["id"], "") and self.called(owner[d["id"]])} for d in self.box.plugged()]}
+    @route("POST", "/apps/{name}/usb")
+    def set_usb(self, req, n):
+        """{"device": id, "on": true}: this app may use it, and no other app can until you take it away."""
+        self.need(n); d = req.json(); i, ids = d.get("device"), self.usb_ids(n)
+        if not isinstance(i, str) or not usb.KEY.fullmatch(i): raise Error(400, "choose a USB device")
+        if d.get("on") is True:
+            if not any(x["id"] == i for x in self.box.plugged()): raise Error(404, "it is not plugged in")
+            if other := next((x for x in self.names() if x != n and i in self.usb_ids(x)), None): raise Error(409, f"{self.called(other)} uses it. Take it away there first")
+            ids = [x for x in ids if x != i] + [i]
+        else: ids = [x for x in ids if x != i]
+        self.give_usb(n, ids); return self.info(req, n)
+    def give_usb(self, n, ids=None):
+        """Tells systemd and the app. An app that is on starts again, because it can only see new devices then."""
+        with self.lock:
+            if ids is not None: self.private(self.root / n / "usb.json", json.dumps({"devices": ids}))
+            on = self.asleep(n) or self.box.app_states([n]).get(n, {}).get("state") in ("running", "starting", "failed"); r = self.box.job("usb-" + n); self.plugs[n] = [x["nodes"] + [x["raw"]] for x in self.usb_here(n)]; self.write_env(n, self.port(n)); (ids is not None or r.get("changed")) and on and self.turn_on(n)
+    def usb_watch(self):
+        """Something was unplugged and is back, maybe under another name."""
+        for n in self.names():
+            if self.usb_ids(n) and (now := [x["nodes"] + [x["raw"]] for x in self.usb_here(n)]) != self.plugs.get(n) and now: self.give_usb(n)
+            elif self.usb_ids(n): self.plugs[n] = now
     def write_env(self, n, port):
         """Settings reach the app as environment variables. Only root can read the file."""
         app = self.root / n; values = {**{f["key"]: f["default"] for f in self.about(app / "code")["settings"]}, **self.read(app / "settings.json"), "PORT": str(port + INNER), "DATA_DIR": str(app / "data"), "VOIDCLOUD_KEY": self.key(n) or secrets.token_urlsafe(24)}
         if f := self.sees(n): values["SHARED_DIR"] = self.box.app_sees(Path(os.readlink(self.root / n / "see")))
+        if u := self.usb_here(n): values["USB_DEVICES"] = " ".join(p for d in u for p in d["nodes"] or [d["raw"]]); values["USB_DEVICE"] = values["USB_DEVICES"].split(" ")[0]
         if s := self.start_line(n): values["VOIDCLOUD_START"] = s
         if p := self.packages(n): values["VOIDCLOUD_PACKAGES"] = " ".join(p)
         self.private(app / "env", "".join('{}="{}"\n'.format(k, v.replace("\\", "\\\\").replace('"', '\\"')) for k, v in values.items()))
@@ -367,6 +406,9 @@ class Apps(Module):
             if want: (app / "see").symlink_to(p)
             self.write_env(n, self.port(n)); on and self.turn_on(n)
         return self.info(req, n)
+    def renew(self, n):
+        """The newest version of a ready-made app. Data and settings stay. One that was off is off again afterwards."""
+        rest = self.asleep(n); off = not rest and self.box.app_states([n])[n]["state"] == "stopped"; self.install(SimpleNamespace(json=lambda: {"name": n}), self.read(self.root / n / "source.json")["library"]); off and self.turn_off(n)
     # --- how it starts ---
     def start_line(self, n): s = self.read(self.root / n / "start.json").get("start"); return s if isinstance(s, str) else ""
     def packages(self, n): p = self.read(self.root / n / "packages.json").get("packages"); return [x for x in p if isinstance(x, str) and PACKAGE.fullmatch(x)] if isinstance(p, list) else []
@@ -483,7 +525,7 @@ class Apps(Module):
         if new: out.append({"level": "info", "text": f"There is a new version of {self.called(new[0])}." if len(new) == 1 else f"{len(new)} apps have a new version.", "page": "apps/" + new[0] if len(new) == 1 else "apps"})
         return out
     @route("GET", "/apps/{name}")
-    def info(self, req, n): self.need(n); st = self.box.app_states([n])[n]; return {**self.describe(n), **self.live(n, st, self.box.listening()), **self.why(n, st), **self.runs(n), "start": self.start_line(n), "packages": self.packages(n), "folder": self.sees(n), "previous": (self.root / n / "previous/code").is_dir()}
+    def info(self, req, n): self.need(n); st = self.box.app_states([n])[n]; return {**self.describe(n), **self.live(n, st, self.box.listening()), **self.why(n, st), **self.runs(n), "start": self.start_line(n), "packages": self.packages(n), "folder": self.sees(n), "usb": self.usb_ids(n), "wants_usb": self.about(self.root / n / "code")["usb"], "previous": (self.root / n / "previous/code").is_dir()}
     @route("POST", "/apps/{name}/title")
     def retitle(self, req, n): self.private(self.need(n) / "label.txt", self.label(req.json().get("title"))); return self.info(req, n)
     @route("POST", "/apps/{name}/look")
@@ -657,7 +699,7 @@ class Apps(Module):
     @route("DELETE", "/apps/{name}")
     def delete(self, req, n):
         app = self.need(n)
-        with self.lock: title = self.shown(n) or n; self.turn_off(n); self.gate.release(n); self.rules.pop(n, None); shutil.rmtree(app)
+        with self.lock: title = self.shown(n) or n; self.turn_off(n); self.gate.release(n); self.rules.pop(n, None); had = self.usb_ids(n); shutil.rmtree(app); had and self.box.job("usb-" + n); self.plugs.pop(n, None)
         self.cloud.note(f"{title} was deleted")
         return {"deleted": n}
 
@@ -735,6 +777,7 @@ class Apps(Module):
         src = self.shelf.at / i
         if not NAME.fullmatch(i) or not (src / "voidcloud.json").is_file(): raise Error(404, "no such app in the library")
         if not self.about(src)["fits"]: raise Error(409, "this app is not made for this kind of computer yet")
+        if weak := self.about(src)["weak"]: raise Error(409, weak)
         d = req.json(); n = d.get("name", i); values = d.get("settings", {})
         if not isinstance(n, str) or not isinstance(values, dict): raise Error(400, "expected a name and settings")
         if self.about(src)["one"] and (have := [x for x in self.names() if (x != n or d.get("new") is True) and self.read(self.root / x / "source.json").get("library") == i]): raise Error(409, f"you have this one already: {self.shown(have[0]) or have[0]}")
@@ -750,4 +793,7 @@ class Apps(Module):
                 for f in [*src.iterdir(), *(self.shelf.at / "kit").iterdir(), HERE / "web/ui.js", HERE / "web/icons.js", HERE / "web/style.css", HERE / "web/theme.js"]:  # apps look like the rest of VoidCloud
                     if f.is_file() and not f.name.startswith("."): shutil.copyfile(f, code / f.name); (code / f.name).chmod(0o644)
             code.chmod(0o755); self.place(n, code, tmp, new, {"library": i, "version": a["version"]}, label, see=self.usual(a["reads"]) if not there else None)
+        if a["usb"] and not there:  # with just one that fits, there is nothing to ask
+            fit = [x["id"] for x in self.usb_list(req)["devices"] if x["kind"] == a["usb"] and not x["app"]]
+            if len(fit) == 1: self.give_usb(n, fit)
         return self.info(req, n)

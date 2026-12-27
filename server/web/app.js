@@ -68,5 +68,5 @@ async function start() {
   if (menu.broken.length) note("Could not load: " + menu.broken.join(", "), true);
 }
 addEventListener("hashchange", () => { dispatchEvent(new Event("leaving")); for (const d of document.querySelectorAll("dialog.popup[open]")) d.close(); if (session.token && modules.length) { show(); view.focus({ preventScroll: true }); scrollTo(0, 0); } });
-const first = async () => session.token ? start() : door((await api("GET", "/health")).setup ? "wait" : "login");
+const first = async () => session.token ? start() : (h => door(h.open ? "setup" : h.setup ? "wait" : "login"))(await api("GET", "/health"));
 first().catch(e => { if (e.lost) { $("login").hidden = true; return; } if (session.token) { door("login"); note(e.message, true); } else if ($("login").hidden) { door("login"); note(e.message, true); } });

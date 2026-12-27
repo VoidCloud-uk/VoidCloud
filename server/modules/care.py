@@ -103,7 +103,7 @@ class Care(Module):
         used = apps.gate.visitors(look=True)
         for n in apps.names():
             d = apps.describe(n)
-            if d["update"] and n not in used and self.box.app_states([n])[n]["state"] != "failed": rest = apps.asleep(n); off = not rest and self.box.app_states([n])[n]["state"] == "stopped"; apps.install(SimpleNamespace(json=lambda n=n: {"name": n}), d["library"]); off and apps.turn_off(n); self.note(f"{d['title'] or n} was updated", "good")
+            if d["update"] and n not in used and self.box.app_states([n])[n]["state"] != "failed": apps.renew(n); self.note(f"{d['title'] or n} was updated", "good")
 
     def update_self(self):
         s = self.cloud.module("system"); s and s.keep_up(self.set["self"])

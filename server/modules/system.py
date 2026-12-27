@@ -1,5 +1,5 @@
 """The box itself: status, services, logs, Debian updates and power."""
-import base64, hashlib, json, os, re, time
+import base64, hashlib, json, os, re, threading, time
 from box import SERVICES
 from core import HERE, Error, Module, route
 from releases import Releases
@@ -14,7 +14,9 @@ def version(at):
 
 class System(Module):
     title, order, group = "System", 90, "box"
-    def start(self): (self.data / "private").mkdir(exist_ok=True, mode=0o700); self.new = Releases(self.data / "private", self.box, HERE)
+    def start(self):
+        (self.data / "private").mkdir(exist_ok=True, mode=0o700); self.new = Releases(self.data / "private", self.box, HERE); self.all, self.going = {"busy": False, "text": "", "part": None, "at": 0, "bad": [], "done": []}, threading.Lock(); self.note_all = self.data / "private/everything.json"
+        if self.note_all.exists(): self.all["busy"] = True; threading.Thread(target=self.everything, args=(True,), daemon=True).start()  # VoidCloud itself is done, now the apps
 
     def alerts(self, user):
         out = []; n = len(self.box.job_result("updates-check").get("packages", [])); m = self.box.system(self.data)["memory_mb"]
@@ -83,10 +85,48 @@ class System(Module):
         apps = self.cloud.module("apps"); quiet = time.monotonic() - self.cloud.used > 1200 and not (apps and apps.gate.visitors(look=True))
         if not (3 <= hour < 5 or quiet and now - new["since"] > 2 * 86400): return ""
         self.cloud.note(f"VoidCloud {new['version']} is being installed"); self.new.hand_over(); self.leaving(); self.box.job("release", wait=False); return new["version"]
+    # --- everything from GitHub, with one button ---
+    @route("GET", "/system/all")
+    def all_now(self, req): return self.all
+    @route("POST", "/system/all")
+    def all_go(self, req):
+        """VoidCloud itself first, then every ready-made app. It goes on without the page, and after VoidCloud has started again."""
+        self.idle()
+        with self.going:
+            if self.all["busy"]: raise Error(409, "an update is already running")
+            self.all = {"busy": True, "text": "Asking GitHub", "part": None, "at": 0, "bad": [], "done": []}
+        self.note_all.write_text("{}"); threading.Thread(target=self.everything, daemon=True).start(); return self.all
+    def everything(self, again=False):
+        say = lambda text, part=None: self.all.update(text=text, part=part); bad, done = self.all["bad"], self.all["done"]
+        try:
+            if again:
+                say("Starting"); end = time.monotonic() + 90
+                while not hasattr(getattr(self, "cloud", None), "web_state") and time.monotonic() < end: time.sleep(.2)
+                if self.cloud.broken: return  # this version is about to be taken back, and the one before goes on
+                error = self.box.job_result("release").get("error"); error and bad.append("VoidCloud: " + error)
+            else:
+                self.new.look(); self.new.error and bad.append("VoidCloud: " + self.new.error)
+                if new := self.new.next():
+                    say(f"Installing VoidCloud {new['version']}"); self.cloud.note(f"VoidCloud {new['version']} is being installed"); self.new.hand_over(); self.leaving(); self.box.job("release", wait=False); time.sleep(1)
+                    while self.box.job_running("release"): say(self.box.job_result("release-progress").get("text") or "Unpacking", self.box.job_result("release-progress").get("percent")); time.sleep(.5)
+                    error = self.box.job_result("release").get("error"); error and bad.append("VoidCloud: " + error)  # when it works, this program has been replaced by now
+            if apps := self.cloud.module("apps"):
+                say("Getting the newest apps"); apps.shelf.tried = -1e9; apps.shelf.own or apps.shelf.get(); apps.shelf.error and bad.append(apps.shelf.error)
+                todo = [a for a in (apps.describe(n) for n in apps.names()) if a["update"]]
+                for i, a in enumerate(todo):
+                    name = a["title"] or a["name"]; say(f"{name}, {i + 1} of {len(todo)}", round(100 * i / len(todo)))
+                    try:
+                        apps.renew(a["name"]); end = time.monotonic() + 90
+                        while apps.box.app_states([a["name"]])[a["name"]]["state"] == "starting" and time.monotonic() < end: time.sleep(1)
+                        done.append(name)
+                    except Exception as e: bad.append(f"{name}: {e}")
+                if done: self.cloud.note(f"Updated: {', '.join(done)}")
+        except Exception as e: bad.append(str(e)); print("updating everything:", repr(e), flush=True)
+        finally: self.note_all.unlink(missing_ok=True); self.all.update(busy=False, text="", part=None, at=int(time.time()))
     def leaving(self): care = self.cloud.module("care"); care and care.leave()  # the light says: don't pull the plug now
     @route("PUT", "/system/release")
     def take_release(self, req):
-        """A new version from ./void update. It has to be signed: helper.py checks that, not this part."""
+        """A new version that someone sends, not GitHub. It has to be signed: helper.py checks that, not this part."""
         try: sig = base64.b64decode(req.handler.headers.get("X-Signature", ""), validate=True)
         except ValueError: sig = b""
         if not self.box.quick(): raise Error(409, "this box only takes updates with its root password")

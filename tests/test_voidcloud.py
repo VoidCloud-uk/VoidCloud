@@ -1,5 +1,6 @@
 import base64, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 sys.dont_write_bytecode = True
 P = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(P / "server"))
@@ -98,14 +99,10 @@ class Apps(Server):
         with mock.patch.dict(self.mod["apps"].upload.__globals__, MAX_UNPACKED=1000): self.assertEqual(self.req("PUT", "/apps/bomb", self.tar(("main.py", b"0" * 5000, R)))[0], 413)
     def test_failed_update_keeps_old_app(self):
         self.req("PUT", "/apps/k?file=main.py", b"import time; time.sleep(60)"); self.assertEqual(self.req("PUT", "/apps/k", b"garbage")[0], 400); self.assertEqual(self.req("GET", "/apps/k")[1]["state"], "running")
-    def test_cli(self):
-        conf = Path(self.tmp.name) / "c.json"; conf.write_text(json.dumps({"url": self.url, "token": TOKEN}))
-        def cli(*a): return subprocess.run([sys.executable, str(P / "void"), *a], env={**os.environ, "VOIDCLOUD_CONFIG": str(conf)}, capture_output=True, text=True)
-        def visit():
-            return self.visit("hello")[1].decode()
-        r = cli("deploy", str(P / "examples/hello")); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("Visit 1", self.until(visit)); cli("deploy", str(P / "examples/hello")); self.assertIn("Visit 2", self.until(visit))
-        self.assertIn("hello app started", cli("logs", "hello").stdout); self.assertIn("stopped", cli("stop", "hello").stdout); self.assertIn("running", cli("start", "hello").stdout); self.assertIn("Deleted", cli("delete", "hello").stdout)
-        self.assertIn("No apps", cli("list").stdout); self.assertIn("GB free", cli("status").stdout); self.assertIn("restarting", cli("reboot").stdout); self.assertEqual(self.box.done, ["restart"]); self.assertFalse((self.apps / "hello").exists())
+    def test_the_example_app(self):
+        def put(): b = io.BytesIO(); z = zipfile.ZipFile(b, "w"); z.write(P / "examples/hello/main.py", "hello/main.py"); z.close(); self.assertEqual(self.req("PUT", "/apps/hello", b.getvalue())[0], 200)
+        visit = lambda: self.visit("hello")[1].decode()
+        put(); self.assertIn("Visit 1", self.until(visit)); put(); self.assertIn("Visit 2", self.until(visit)); self.assertIn("hello app started", self.req("GET", "/apps/hello/logs")[1]); self.assertEqual(self.req("DELETE", "/apps/hello")[0], 200); self.assertFalse((self.apps / "hello").exists())
 
 class AppHelp(Server):
     """Plain explanations, normal names, and knowing what can be opened."""
@@ -660,44 +657,12 @@ class Media(Files):
 for n in [n for n in dir(Files) if n.startswith("test_")]: setattr(Media, n, None)
 
 class UpdateBar(unittest.TestCase):
-    def run_update(self, script):
-        """Runs `void update` in a real terminal, with a pretend ssh."""
-        import pty
-        with tempfile.TemporaryDirectory() as t:
-            ssh, conf = Path(t) / "ssh", Path(t) / "c.json"; ssh.write_text("#!/bin/sh\n" + script); ssh.chmod(0o755); conf.write_text('{"url": "http://box", "token": "old"}')
-            a, b = pty.openpty(); p = subprocess.Popen([sys.executable, str(P / "void"), "update"], stdin=subprocess.DEVNULL, stdout=b, stderr=b, env={**os.environ, "PATH": t + ":" + os.environ["PATH"], "VOIDCLOUD_CONFIG": str(conf), "PYTHONIOENCODING": "utf-8"}); os.close(b); out = b""
-            try:
-                while x := os.read(a, 4096): out += x
-            except OSError: pass
-            os.close(a); return p.wait(), out.decode(), json.loads(conf.read_text())["token"]
-    def test_success(self):
-        c, out, token = self.run_update('cat | tar -tz | grep -q install.sh || exit 9\necho "STEP 45 Copying"; sleep .5; echo "STEP 75 Checking"; sleep .5; echo VOIDCLOUD_TOKEN=new\n')
-        self.assertEqual((c, token), (0, "new"), out)
-        for want in (" 45%  Copying", " 75%  Checking", "100%  Done", "is running"): self.assertIn(want, out)
-    def test_failure_and_wrong_password(self):
-        c, out, token = self.run_update('cat >/dev/null; echo "STEP 60 Restarting"; sleep .4; echo "it broke" >&2; exit 1\n'); self.assertEqual((c, token), (1, "old")); self.assertIn("Stopped: Restarting", out); self.assertIn("it broke", out); self.assertNotIn("100%", out)
-        c, out, token = self.run_update("exit 255\n"); self.assertEqual((c, token), (1, "old")); self.assertIn("Setup did not finish", out); self.assertNotIn("%", out)
-    def test_asks_once_for_updates_without_password(self):
-        import pty
-        for answer in ("y", "n"):
-            with tempfile.TemporaryDirectory() as t:
-                t = Path(t); ssh = t / "ssh"; ssh.write_text(f'#!/bin/sh\ncat > "{t}/sent"\necho "STEP 45 Copying"; echo VOIDCLOUD_TOKEN=new\n'); ssh.chmod(0o755); conf = t / "c.json"; conf.write_text('{"url": "http://127.0.0.1:9", "token": "old"}')
-                for go in (1, 2):
-                    a, b = pty.openpty(); p = subprocess.Popen([sys.executable, str(P / "void"), "update"], stdin=b, stdout=b, stderr=b, env={**os.environ, "PATH": f"{t}:" + os.environ["PATH"], "VOIDCLOUD_CONFIG": str(conf), "PYTHONIOENCODING": "utf-8"}); os.close(b); out = b""
-                    if go == 1: os.write(a, answer.encode() + b"\n")
-                    try:
-                        while x := os.read(a, 4096): out += x
-                    except OSError: pass
-                    os.close(a); self.assertEqual(p.wait(), 0, out.decode()); self.assertEqual(b"[y/n]" in out, go == 1)
-                    with tarfile.open(t / "sent") as z: names = z.getnames(); self.assertIn("release.json", names); self.assertEqual("update.pub" in names, answer == "y"); self.assertFalse(any("-key" in n for n in names)); text = z.extractfile("update.pub").read() if answer == "y" else b"voidcloud ssh-ed25519 "
-                    self.assertTrue(text.startswith(b"voidcloud ssh-ed25519 ")); self.assertEqual((t / "c-key").exists(), answer == "y"); self.assertEqual(json.loads(conf.read_text()), {"url": "http://127.0.0.1", "token": "new", "quick": answer == "y"})
-                if answer == "y": self.assertEqual((t / "c-key").stat().st_mode & 0o77, 0)
     def test_installer_steps(self):
         import re
         n = [int(x) for x in re.findall(r'step (\d+) "', (P / "server/install.sh").read_text().split("\nfi\n\nstep 10")[1])]; self.assertGreater(len(n), 4); self.assertEqual(n, sorted(n))
 
 class Releases(Server):
-    """`void update` without a password, from the Mac to helper.py, with only the installer itself left out."""
+    """New versions, from GitHub or by hand, to helper.py, with only the installer itself left out."""
     def setUp(self):
         super().setUp(); import helper; self.h = helper; t = self.t = Path(self.tmp.name).resolve(); (t / "etc").mkdir(); (t / "opt").mkdir(); (t / "run").mkdir(); (t / "opt/VERSION").write_text("1.0.0"); (t / "opt.old").mkdir(); (t / "opt.old/VERSION").write_text("0.9.0")
         self.conf = t / "c.json"; self.conf.write_text(json.dumps({"url": self.url, "token": TOKEN, "quick": True})); self.key = t / "c-key"; subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)], check=True); (t / "etc/update.pub").write_bytes(b"voidcloud " + Path(str(self.key) + ".pub").read_bytes())
@@ -713,13 +678,6 @@ class Releases(Server):
         if cmd[-1] != "back":
             self.assertTrue((Path(at) / "helper.py").is_file())
             for f in ("VERSION", "release.json"): (self.t / "opt" / f).write_bytes((Path(at) / f).read_bytes())
-    def void(self, *a): p = subprocess.run([sys.executable, str(P / "void"), *a], env={**os.environ, "VOIDCLOUD_CONFIG": str(self.conf), "PYTHONIOENCODING": "utf-8", "PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, capture_output=True, text=True); return p.returncode, p.stdout + p.stderr
-    def test_update_and_nothing_to_send(self):
-        now = (P / "server/VERSION").read_text().strip(); c, out = self.void("update"); self.assertEqual(c, 0, out)
-        for want in ("The box has 1.0.0. This is " + now, "60% Restarting", "100% Done", "0 of 0 apps", now + "  "): self.assertIn(want, out)
-        r = self.req("GET", "/system/release")[1]; self.assertEqual((r["version"], r["previous"], r["busy"], r["error"]), (now, "0.9.0", None, "")); self.assertEqual(list((self.data / "private").glob("release*")), []); self.assertTrue(r["news"] == [] and r["sum"])
-        c, out = self.void("update"); self.assertEqual((c, len(self.runs)), (0, 1), out); self.assertIn("Nothing to send", out); c, out = self.void("update", "--again"); self.assertEqual((c, len(self.runs)), (0, 1 + 1), out)
-    def test_failure_is_told(self): self.fail_with = "the disk is full"; c, out = self.void("update"); self.assertEqual(c, 1); self.assertIn("the disk is full", out); self.assertNotIn("100%", out)
     def test_only_signed_and_new_ones(self):
         import tarfile as tf
         def make(stamp=5, key=None, space="voidcloud-update"):
@@ -737,7 +695,7 @@ class Releases(Server):
         self.h.steps = lambda *a: self.runs.append(a); self.assertEqual(send(d, s), ""); self.assertIn("older", send(d, s)); self.assertIn("older", send(*make(4))); self.assertEqual(len(self.runs), 1)
         self.box.quick = lambda: False; self.assertEqual(send(*make(9)), 409); self.box.quick = lambda: True; self.req("POST", "/setup", b'{"name": "ann", "password": "ann-password"}'); self.req("POST", "/people", b'{"name": "bob", "password": "bob-password"}'); bob = self.req("POST", "/login", b'{"name": "bob", "password": "bob-password"}')[1]["token"]; self.assertEqual(send(*make(9), bob), 403); self.assertEqual(self.req("POST", "/system/release/back", b"", bob)[0], 403)
     def shelf(self, stamp, key=None, version="9.9.9", drop=()):
-        """What GitHub would send: the branch "release", as ./void publish makes it."""
+        """What GitHub would send: the branch "release", as tools/release.py makes it."""
         import tarfile as tf; f = self.t / "r.tar"
         with tf.open(f, "w:gz") as z: self.put(z, "release.json", json.dumps({"version": version, "sum": f"s{stamp}", "stamp": stamp}).encode()); self.put(z, "helper.py", b""); self.put(z, "VERSION", version.encode())
         Path(str(f) + ".sig").unlink(missing_ok=True); subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key or self.key), "-n", "voidcloud-update", str(f)], check=True, capture_output=True); at = self.t / "github.tar.gz"
@@ -760,11 +718,11 @@ class Releases(Server):
         r = look(self.shelf(6, version="9.9.10")); self.assertEqual(r["next"]["version"], "9.9.10"); self.fail_with = "it did not start"; self.assertEqual(go("POST", "/install")[0], 200); self.until(lambda: not self.busy); r = go("GET", "")[1]; self.assertEqual((r["version"], r["next"]), ("9.9.9", None)); self.assertIn("did not start", r["error"])  # and not again every night
         other = self.t / "other2"; subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(other)], check=True); self.fail_with = ""; self.assertTrue(look(self.shelf(7, key=other))["next"]); n = len(self.runs); go("POST", "/install"); self.until(lambda: not self.busy); self.assertIn("not signed", go("GET", "")[1]["error"]); self.assertEqual(len(self.runs), n)
     def test_publishing(self):
-        """./void publish, with a folder in place of GitHub, and get.sh takes what comes out."""
+        """tools/release.py, with a folder in place of GitHub, and get.sh takes what comes out."""
         git = lambda *a, at=None: subprocess.run(["git", "-C", str(at or work), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, text=True).stdout
-        hub, work = self.t / "hub.git", self.t / "work"; subprocess.run(["git", "init", "-q", "--bare", str(hub)], check=True); (work / "server/keys").mkdir(parents=True); shutil.copy(P / "void", work); subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True); git("remote", "add", "origin", str(hub)); git("config", "user.name", "t"); git("config", "user.email", "t@example.com")
+        hub, work = self.t / "hub.git", self.t / "work"; subprocess.run(["git", "init", "-q", "--bare", str(hub)], check=True); (work / "server/keys").mkdir(parents=True); (work / "tools").mkdir(); shutil.copy(P / "tools/release.py", work / "tools"); subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True); git("remote", "add", "origin", str(hub)); git("config", "user.name", "t"); git("config", "user.email", "t@example.com")
         def new(v): (work / "server/VERSION").write_text(v); (work / "server/NEWS.json").write_text(json.dumps({"versions": [{"version": v, "title": "T", "points": ["p"]}]})); (work / "server/install.sh").write_text("true\n")
-        def publish(): p = subprocess.run([sys.executable, str(work / "void"), "publish"], env={**os.environ, "VOIDCLOUD_CONFIG": str(self.conf)}, capture_output=True, text=True, stdin=subprocess.DEVNULL); return p.returncode, p.stdout + p.stderr
+        def publish(): p = subprocess.run([sys.executable, str(work / "tools/release.py")], env={**os.environ, "VOIDCLOUD_SIGNING_KEY": str(self.key)}, capture_output=True, text=True, stdin=subprocess.DEVNULL); return p.returncode, p.stdout + p.stderr
         (work / "server/keys/release.pub").write_bytes((self.t / "etc/update.pub").read_bytes()); new("2.0.0"); (work / ".gitignore").write_text("__pycache__\n"); git("add", "."); self.assertIn("not committed", publish()[1]); git("commit", "-qm", "x"); self.assertIn("Push it first", publish()[1]); git("push", "-q", "origin", "main"); c, out = publish(); self.assertEqual(c, 0, out)
         show = lambda n: subprocess.run(["git", "-C", str(hub), "show", "release:" + n], check=True, capture_output=True).stdout; self.assertEqual(json.loads(show("release.json"))["points"], ["p"]); self.assertIn("already out", publish()[1]); (self.t / "a").write_bytes(show("voidcloud.tar.gz")); (self.t / "b").write_bytes(show("voidcloud.sig")); self.assertTrue(self.h.signed(self.t / "a", self.t / "b", self.t / "etc/update.pub"))
         (work / "server/new.py").write_text("x = 1\n"); git("add", "."); git("commit", "-qm", "y"); git("push", "-q", "origin", "main"); self.assertIn("Raise server/VERSION", publish()[1]); new("2.0.1"); git("commit", "-qam", "z"); git("push", "-q", "origin", "main"); self.assertEqual(publish()[0], 0); self.assertEqual(json.loads(show("release.json"))["version"], "2.0.1")
@@ -782,7 +740,7 @@ class Releases(Server):
                 self.assertEqual((p.returncode, (app / "VERSION").read_text(), (t / "vc.old/VERSION").read_text()), (1, "2", "1") if sick else (0, "1", "2"), p.stderr + p.stdout); self.assertFalse((t / "vc.swap").exists())
     def test_mistakes_are_not_sent(self):
         with tempfile.TemporaryDirectory() as t:
-            t = Path(t); __import__("shutil").copy(P / "void", t); (t / "server").mkdir(); (t / "server/VERSION").write_text("9"); (t / "server/x.py").write_text("def (:"); p = subprocess.run([sys.executable, str(t / "void"), "update"], env={**os.environ, "VOIDCLOUD_CONFIG": str(self.conf)}, stdin=subprocess.DEVNULL, capture_output=True, text=True); self.assertEqual(p.returncode, 1); self.assertIn("server/x.py has a mistake", p.stderr); self.assertEqual(self.runs, [])
+            t = Path(t); (t / "tools").mkdir(); shutil.copy(P / "tools/release.py", t / "tools"); (t / "server").mkdir(); (t / "server/VERSION").write_text("9"); (t / "server/x.py").write_text("def (:"); p = subprocess.run([sys.executable, str(t / "tools/release.py")], env=os.environ, stdin=subprocess.DEVNULL, capture_output=True, text=True); self.assertEqual(p.returncode, 1); self.assertIn("server/x.py has a mistake", p.stderr); self.assertEqual(self.runs, [])
     def test_news_fits_the_version(self): n = json.loads((P / "server/NEWS.json").read_text())["versions"]; self.assertEqual(n[0]["version"], (P / "server/VERSION").read_text().strip()); self.assertTrue(all(v["title"] and v["points"] for v in n)); self.assertEqual(self.req("GET", "/health")[1]["page"], self.s.cloud.static["/"]["v"])
 
 J = lambda **k: json.dumps(k).encode()
@@ -1561,14 +1519,52 @@ class Scripts(unittest.TestCase):
                 p = subprocess.run(["node", "--input-type=module", "--check"], input=f.read_text(), capture_output=True, text=True); self.assertEqual(p.returncode, 0, f"{f}: {p.stderr}"); continue
             out = subprocess.run([self.JSC, "-e", f"try {{ checkModuleSyntax(readFile({json.dumps(str(f))})) }} catch (e) {{ print(e) }}"], capture_output=True, text=True).stdout; self.assertEqual(out.strip(), "", f)
 
-class NewModule(unittest.TestCase):
-    def test_new_module_loads(self):
-        import shutil
+class Everything(Library):
+    """The button that gets VoidCloud and all ready-made apps from GitHub."""
+    def go(self): self.assertEqual(self.req("POST", "/system/all", b"")[0], 200); self.until(lambda: not self.req("GET", "/system/all")[1]["busy"]); return self.req("GET", "/system/all")[1]
+    def test_apps(self):
+        import releases; p = mock.patch.object(releases, "SOURCE", "file:///nowhere"); p.start(); self.addCleanup(p.stop); self.assertEqual(self.req("POST", "/library/radio/install", b'{"name": "radio"}')[0], 200)
+        r = self.go(); self.assertEqual(r["done"], []); self.assertEqual(len(r["bad"]), 1); self.assertIn("internet", r["bad"][0]); a = self.mod["apps"]; src = a.root / "radio/source.json"; a.private(src, json.dumps({"library": "radio", "version": 0})); self.assertTrue(a.describe("radio")["update"])
+        p.stop(); s = self.mod["system"]; s.new.look = lambda: None; s.new.error = ""; r = self.go(); self.assertEqual((r["done"], r["bad"]), (["Radio"], [])); self.assertFalse(a.describe("radio")["update"]); self.assertGreater(r["at"], 0); self.assertFalse(s.note_all.exists()); self.assertIn("Updated: Radio", json.dumps(self.req("GET", "/care/diary?n=9")[1])); p.start()
+    def test_goes_on_after_a_restart(self):
+        s = self.mod["system"]; s.note_all.write_text("{}"); self.box.job_result = lambda a: {"error": "it did not start"} if a == "release" else {}; s.start(); self.assertTrue(s.all["busy"]); self.until(lambda: not s.all["busy"]); self.assertEqual(s.all["bad"], ["VoidCloud: it did not start"]); self.assertFalse(s.note_all.exists())
+
+class Plugs(Library):
+    """USB devices for apps, and apps that need a stronger computer."""
+    def test_reading_the_list(self):
+        import usb
         with tempfile.TemporaryDirectory() as t:
-            t = Path(t).resolve(); shutil.copy(P / "void", t); (t / "server/modules").mkdir(parents=True); (t / "server/web/pages").mkdir(parents=True)
-            go = lambda n: subprocess.run([sys.executable, str(t / "void"), "new-module", n], capture_output=True, text=True).returncode
-            self.assertEqual(go("my_notes"), 0); self.assertNotEqual(go("my_notes"), 0); self.assertNotEqual(go("../x"), 0)
-            c = core.Cloud(box.Demo(), t / "d", TOKEN, folder=t / "server/modules"); self.assertEqual(c.menu(c.accounts.identify("Bearer " + TOKEN))["modules"], [{"id": "my_notes", "title": "My notes", "group": ""}]); self.assertIn("message", c.dispatch("GET", "/my_notes", {}, None, c.accounts.identify("Bearer " + TOKEN)))
+            def make(name, cls="00", parts=(), **more):
+                d = Path(t) / name; d.mkdir(); [(d / k).write_text(v) for k, v in {"bDeviceClass": cls, "idVendor": "10c4", "idProduct": "ea60", "uevent": "DEVNAME=bus/usb/001/00" + name[-1], **more}.items()]
+                for i, (c, proto, inside) in enumerate(parts):
+                    p = d / f"{name}:1.{i}"; p.mkdir(); (p / "bInterfaceClass").write_text(c); (p / "bInterfaceProtocol").write_text(proto); (p / "uevent").write_text("DRIVER=x")
+                    if inside: x = p / inside[0]; x.mkdir(parents=True); (x / "uevent").write_text("MAJOR=1\nDEVNAME=" + inside[1])
+            make("1-1", parts=[("ff", "00", ("ttyUSB0/tty/ttyUSB0", "ttyUSB0"))], product="Zigbee  stick", serial="a b/1"); make("1-2", cls="09", parts=[("09", "00", None)]); make("1-3", parts=[("08", "50", ("host0/block/sda", "sda"))]); make("1-4", parts=[("03", "01", ("hidraw/hidraw0", "hidraw0"))]); make("1-5", parts=[("ff", "00", ("net/eth1", "x"))]); make("1-6", parts=[("0e", "00", ("video4linux/video0", "video0"))])
+            r = usb.devices(Path(t)); self.assertEqual([(d["id"], d["name"], d["kind"], d["nodes"], d["raw"]) for d in r], [("10c4:ea60:a-b-1", "Zigbee stick", "serial", ["/dev/ttyUSB0"], "/dev/bus/usb/001/001"), ("10c4:ea60:@1-6", "Camera", "camera", ["/dev/video0"], "/dev/bus/usb/001/006")])
+        u = usb.unit(["/dev/ttyUSB0"], ["dialout"]); self.assertIn("DevicePolicy=closed\nDeviceAllow=/dev/ttyUSB0 rw\nSupplementaryGroups=dialout\n", u)
+    def test_one_app_at_a_time(self):
+        for n in ("one", "two"): self.assertEqual(self.req("PUT", f"/apps/{n}?file=main.py", b"import os, time; print('has', os.environ.get('USB_DEVICE')); time.sleep(60)")[0], 200)
+        d = self.req("GET", "/usb")[1]["devices"][0]; self.assertEqual((d["word"], d["app"]), ("Serial", "")); give = lambda n, on=True, i=d["id"]: self.req("POST", f"/apps/{n}/usb", J(device=i, on=on))
+        self.assertEqual(give("one")[1]["usb"], [d["id"]]); self.assertIn("usb-one", self.box.done); self.until(lambda: "has /dev/ttyUSB0" in self.req("GET", "/apps/one/logs")[1]); self.assertEqual(self.req("GET", "/usb")[1]["devices"][0]["app"], "one")
+        self.assertEqual(give("two")[0], 409); self.assertEqual(give("two", i="../x")[0], 400); self.assertEqual(give("two", i="1234:5678:x")[0], 404); self.assertEqual(self.req("PUT", "/apps/two/settings", b'{"extra": {"USB_DEVICE": "/dev/sda"}}')[0], 400)
+        self.assertEqual(give("one", False)[1]["usb"], []); self.assertEqual(give("two")[0], 200); self.assertNotIn("USB_DEVICE", (self.apps / "one/env").read_text()); a = self.mod["apps"]; n = self.box.done.count("usb-two"); a.usb_watch(); self.assertEqual(self.box.done.count("usb-two"), n)
+        self.box.plugged = lambda: []; a.usb_watch(); self.box.plugged = lambda: [{**d, "nodes": ["/dev/ttyUSB1"]}]; self.box.job = lambda x, wait=True: {"changed": True}; a.usb_watch(); self.until(lambda: "has /dev/ttyUSB1" in self.req("GET", "/apps/two/logs")[1])
+        self.assertEqual(self.req("DELETE", "/apps/two")[0], 200); self.assertEqual(self.req("GET", "/usb")[1]["devices"][0]["app"], "")
+    def test_stronger_computers(self):
+        a = self.mod["apps"]; self.assertEqual(a.weak({}), ""); self.assertEqual(a.weak({"memory": 1800}), "Needs 1.8 GB of memory, this computer has 228 MB"); a.power = {"memory": 1850, "cores": 1}; self.assertEqual(a.weak({"memory": 2000}), ""); self.assertIn("2 cores", a.weak({"memory": 900, "cores": 2}))
+        a.power = {"memory": 100, "cores": 1}; real = a.about; a.about = lambda f: {**real(f), "weak": a.weak({"memory": 500})}; r = self.req("POST", "/library/radio/install", b'{"name": "radio"}'); self.assertEqual(r[0], 409); self.assertIn("500 MB", r[1]["error"]); self.assertIn("weak", self.req("GET", "/library")[1]["apps"][0])
+    def test_a_fresh_drive(self):
+        r = SimpleNamespace(user=None, ip="192.168.1.9", outside=False); me = self.mod["me"]; setup = lambda **k: me.setup(SimpleNamespace(**{**vars(r), **k, "json": lambda: {"name": "ann", "password": "ann-password"}, "handler": SimpleNamespace(headers={})}))
+        with self.assertRaises(core.Error): setup()
+        self.box.fresh = lambda: True; self.assertTrue(self.req("GET", "/health")[1]["open"])
+        for k in ({"ip": "8.8.8.8"}, {"outside": True}): self.assertRaises(core.Error, lambda: setup(**k))
+        self.assertTrue(setup()["token"]); self.assertRaises(core.Error, setup); self.assertFalse(self.req("GET", "/health")[1]["open"])
+
+class NewModule(unittest.TestCase):
+    def test_the_example_module(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve(); (t / "server/modules").mkdir(parents=True); (t / "server/web/pages").mkdir(parents=True); (t / "d").mkdir(); shutil.copy(P / "examples/module/notes.py", t / "server/modules")
+            c = core.Cloud(box.Demo(), t / "d", TOKEN, folder=t / "server/modules"); me = c.accounts.identify("Bearer " + TOKEN); self.assertEqual(c.menu(me)["modules"], [{"id": "notes", "title": "Notes", "group": ""}]); self.assertEqual(c.dispatch("GET", "/notes", {}, None, me), {"text": ""})
 
 class Peeking(unittest.TestCase):
     """peek.py: a look inside documents, tables and zips."""

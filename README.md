@@ -39,13 +39,7 @@ To work on it, keep the apps next to `server/`, because the demo and the tests u
 
 ## For developers
 
-    ./void open                    open the control page, logged in
-    ./void deploy examples/hello   upload a file or folder and run it
-    ./void update                  send your latest VoidCloud changes to the box
-    ./void publish                 give this version to every box, through GitHub
-    ./void back                    go back to the version before
-    ./void news                    what is new in each version
-    ./void                         every command
+A push to `main` runs every test, also on fresh Debian and Ubuntu computers. To give a version to everyone: raise `server/VERSION`, write in `server/NEWS.json` what is new, push, and run `python3 tools/release.py`. It signs the version, and every VoidCloud gets it from GitHub by itself.
 
 ## What is where
 
@@ -60,6 +54,9 @@ To work on it, keep the apps next to `server/`, because the demo and the tests u
 | `server/places.py` | Starred and recent files of each person |
 | `get.sh` | Puts VoidCloud on a computer |
 | `server/releases.py` | Looks on GitHub for a new version of VoidCloud |
+| `server/usb.py` | What is plugged in over USB and can be given to an app |
+| `tools/release.py` | Signs a version and gives it to everyone |
+| `examples/` | A small app and a small module to start from |
 | `server/drives.py` | Names of drives, and which ones the computer needs itself |
 | `server/firewall.nft` | The firewall rules on any computer but a My Cloud |
 | `server/voidcloud.sh` | The `voidcloud` command on the computer |
@@ -93,8 +90,8 @@ To add a feature, see [docs/MODULES.md](docs/MODULES.md).
 ## Security
 
 - People log in with a name and password. Admins control everything; members only see their own files, the shared files and the overview.
-- The first account is made with the link from the installer, or `./void open`. If you forget the admin password, use `sudo voidcloud link` on the computer, or `./void open`, and set a new one under My account.
-- `.voidcloud.json` holds the box's own key, which has admin rights: keep that file private.
+- The first account is made with the link from the installer. If you forget the admin password, use `sudo voidcloud link` on the computer, and set a new one under My account.
+- `/etc/voidcloud/token` holds the computer's own key, which has admin rights. Only root can read it.
 - Private files are kept from other people on the page, but they are not encrypted. Whoever has the root password can read them.
 - Apps open inside VoidCloud and use its login. There are no separate app passwords. Everyone with an account can open an app, unless you choose otherwise on its settings page: only admins, some people, or everyone on your network without a login. Cameras starts with admins only. Website shows its pages to everyone, and only admins change them.
 - An app never gets your password or your login. VoidCloud tells ready-made apps the name of whoever is there, and tells your own apps only if you turn that on. Logging out ends the access to apps, too.
@@ -133,6 +130,7 @@ To add a feature, see [docs/MODULES.md](docs/MODULES.md).
 - Apps that left the store keep working and keep their data, until you delete them.
 - An app you upload sees nothing of your files, until an admin lets it read one folder of Shared. It can never change anything there.
 - The home page shows what is on today from Household, Minecraft and Monitor to everyone with an account. Everyone only sees what comes from apps they may open.
+- An app sees a USB device only after an admin chose it for that app, and no other app sees it then. Hubs, drives, network cards and keyboards can't be chosen.
 - Drives are never formatted. The system drive can't be ejected.
 - One old drive is not a backup. Use the Backup page with a USB drive. It copies files, private files, apps, people and settings, but not trash or Mac backups. The copy of people holds scrambled passwords, the VPN's keys and the like. The same page puts things back: it never replaces or deletes what is on the box, and shows nobody other people's private files.
 - Going back to an older copy of people and settings brings back the passwords from then, and logs everyone out. How it was just before is kept as a copy too.
