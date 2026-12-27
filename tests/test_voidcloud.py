@@ -1394,8 +1394,8 @@ for l in sys.stdin:
         with self.assertRaises(core.Refused) as e: a.login("ann", "long-pass-1", "9.9.9.9")
         self.assertEqual(e.exception.code, 429); self.assertTrue(a.login("ann", "long-pass-1", "192.168.1.5"))
         self.assertEqual(json.loads(far("POST", "/panel", b'{"on":false}', ann)[1])["on"], False); self.until(lambda: m.door is None); look(); self.assertEqual((there, m.open), ({}, {})); self.assertFalse(json.loads(m.file.read_text())["panel"])
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(helper, DATA=Path(d), ETC=Path(d)), mock.patch.object(helper, "firewall", lambda *a: None):
-            (Path(d) / "private").mkdir(); got = lambda x: ((Path(d) / "private/ports.json").write_text(json.dumps(x)), helper.ports(), [p["port"] for p in json.loads((Path(d) / "ports.json").read_text())])[2]
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(helper, DATA=Path(d), ETC=Path(d) / "etc"), mock.patch.object(helper, "firewall", lambda *a: None):
+            (Path(d) / "private").mkdir(); got = lambda x: ((Path(d) / "private/ports.json").write_text(json.dumps(x)), helper.ports(), [p["port"] for p in json.loads((Path(d) / "etc/ports.json").read_text())])[2]
             self.assertEqual(got({"open": [], "panel": True}), [8443]); self.assertEqual(got({"open": [{"port": 8443, "kind": "tcp", "out": True}], "panel": "yes"}), [])
     def test_where_the_way_in_stops(self):
         m, r, there, look = self.quick_ports(); m.BIND = 0; r.open = lambda p, me, what, k, inside=0, lease=0: there.__setitem__((p, k), me); self.s.cloud.accounts.add("ann", "long-pass-1", True); T = lambda k="8443/tcp": self.js("POST", "/ports/test", {"key": k}); self.assertEqual(T()[0], 409); self.js("POST", "/panel", {"on": True}); self.assertTrue(T()[1]["works"]); self.assertEqual(T([])[0], 409)

@@ -280,7 +280,7 @@ def ports():
     """private/ports.json says which ones, see modules/ports.py. Everything in it is checked again here."""
     d = json.loads((DATA / "private/ports.json").read_text()); good = [p for p in d["open"] if port_ok(p["port"], p["kind"])]
     if d.get("panel") is True: good.append({"port": PANEL, "kind": "tcp", "out": True})
-    write(ETC / "ports.json", json.dumps(good)); firewall("", False); return {"message": "Ready"}
+    ETC.mkdir(mode=0o755, exist_ok=True); write(ETC / "ports.json", json.dumps(good)); firewall("", False); return {"message": "Ready"}
 def heard(b, port, seen):
     """Counts what one packet on the cable says about new connections to this port."""
     if len(b) < 54 or b[12:14] != b"\x08\x00" or b[23] != 6: return

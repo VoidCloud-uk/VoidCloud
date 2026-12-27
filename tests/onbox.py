@@ -49,6 +49,7 @@ def play(name):
     s = inside(name, "GET", "/state"); s.get("state") == "agree" and inside(name, "POST", "/agree", {}); now = lambda: inside(name, "GET", "/state")
     s = until(lambda: next((x for x in [now()] if x.get("state") in ("on", "bad")), None), GAMES[name]) or now(); says = lambda: "\n".join(inside(name, "GET", "/messages").get("lines", [])[-40:])
     if not ok(f"{name}: people can play", s.get("state") == "on", {**s, "fields": 0} if s else s, says()): return
+    ok(f"{name}: its port is open at home", until(lambda: f"dport {s['port']} " in sh("nft list ruleset").stdout, 40), s.get("port"), sh("nft list table inet voidcloud").stdout[-1500:])
     inside(name, "POST", "/copies", {}); s = now(); ok(f"{name}: a copy of the world", len(s.get("copies", [])) == 1 and s["copies"][0]["size"] > 1000, s.get("copies"), says()); ok(f"{name}: it comes back after that", until(lambda: now().get("state") == "on", GAMES[name] // 2), says())
 def machine(name):
     r = inside(name, "POST", "/systems", {"name": "test", "system": "debian", "memory": 1024, "cores": 2, "disk": 10, "key": ""}); log = lambda: sh("cat /srv/data/voidcloud/apps/linux/data/systems/test/console.log").stdout
